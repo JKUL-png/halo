@@ -105,6 +105,26 @@ def mc(rng, correct, distractors):
     return opts, ans
 
 
+def balancear_letras(preguntas, seed):
+    """Reparte la letra correcta de forma pareja (A, B, C y D casi igual de veces) con semilla fija.
+
+    El azar puro dejo 16 de 40 respuestas en la A; un modelo que prefiera la A ganaria puntos sin saber.
+    Solo cambia el orden de las opciones: la opcion correcta y los distractores son los mismos textos.
+    """
+    letters = ["A", "B", "C", "D"]
+    mcq = [q for q in preguntas if q["tipo"] == "opcion_multiple"]
+    destino = [letters[i % 4] for i in range(len(mcq))]
+    random.Random(seed).shuffle(destino)
+    for q, letra in zip(mcq, destino):
+        ops = q["opciones"]
+        correcta = ops[q["respuesta"]]
+        otras = [ops[l] for l in letters if l != q["respuesta"]]
+        nuevas = {}
+        for l in letters:
+            nuevas[l] = correcta if l == letra else otras.pop(0)
+        q["opciones"], q["respuesta"], q["respuesta_normalizada"] = nuevas, letra, letra
+
+
 def span(text, ini, fin):
     """Fragmento contiguo texto[ini : fin+len(fin)] (offsets sobre el texto original del corpus)."""
     i = text.find(ini)
@@ -272,7 +292,9 @@ def main():
         q["id"] = "EVAL-%03d" % n
     for n, q in enumerate(nuevas, 172):
         q["id"] = "EVAL-%03d" % n
-    dump(OUT, [q for _, q in items] + calc_items + nuevas)
+    publicas = [q for _, q in items] + calc_items + nuevas
+    balancear_letras(publicas, SEED + 2)
+    dump(OUT, publicas)
     if priv_out:
         for n, q in enumerate(priv_items, len(items) + 1):  # ids historicos (EVAL-101 en adelante)
             q["id"] = "EVAL-%03d" % n
