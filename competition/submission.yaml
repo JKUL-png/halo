@@ -158,7 +158,7 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
 artifacts: []       # paths with logs, traces or profiles
 agents: [{name: "Claude Code", model: "claude-opus-5-5"}, {name: "Claude Code subagents", model: "claude-sonnet-5-5"}]  # coding agents used: - {name: "Claude Code", model: "..."}
 notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+limitations: "Answers are forced without a thinking block, for the base model and the fine-tuned one alike: the eval renders the chat with reasoning_effort 'none' and opens the reply with <|message_model|><|content_text|>. Without that, Inkling-2-Mini opens an English thinking block even at effort 0 and used up 1,024 new tokens before answering in 10 of 16 smoke-test questions; the training rows carry no thinking either. Scores therefore measure direct answers, not answers after reasoning. The eval covers only the Estatuto Tributario articles in our public corpus (IVA, retención en la fuente, renta de personas naturales, UVT 2024-2026); it checks the figure, letter or article number in the final answer line, not the quality of the explanation. The model explains the rule and cites the article; it is not professional tax advice."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

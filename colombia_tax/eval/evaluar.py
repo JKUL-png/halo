@@ -55,6 +55,10 @@ def _norm(s):
     return re.sub(r"\s+", " ", re.sub(r"[*_`]", "", s)).strip()
 
 
+def tiene_linea_final(texto):
+    return any(re.search(r"respuesta\s+final", _norm(l)) for l in (texto or "").splitlines())
+
+
 def lineas_a_calificar(texto):
     lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
     finales = [l for l in lineas if re.search(r"respuesta\s+final", _norm(l))]
@@ -172,6 +176,7 @@ def main():
             crudo = tok.decode(g, skip_special_tokens=False)
             resp = texto_respuesta(crudo)
             filas.append({"id": q["id"], "tema": q["tema"], "tipo": q["tipo"], "correcta": calificar(q, resp),
+                          "linea_final": tiene_linea_final(resp),
                           "esperada": q["respuesta"], "respuesta": resp, "crudo": crudo})
         print(f"{len(filas)}/{len(preguntas)} preguntas, {time.time() - t0:.0f} s", flush=True)
 
@@ -183,6 +188,7 @@ def main():
         "metric": "exactitud en 150 preguntas de impuestos de Colombia",
         "accuracy": round(sum(r["correcta"] for r in filas) / len(filas), 4),
         "n": len(filas), "por_tipo": por("tipo"), "por_tema": por("tema"),
+        "con_linea_final": round(sum(r["linea_final"] for r in filas) / len(filas), 4),
         "model": args.model, "revision": args.revision, "adapter": args.adapter, "seed": args.seed,
         "sampling": {"temperature": args.temperature, "top_p": args.top_p, "max_new_tokens": args.max_new_tokens,
                      "reasoning_effort": "none"},
