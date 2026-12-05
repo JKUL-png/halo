@@ -1,9 +1,10 @@
 # Prueba pequeña (smoke test) de Inkling-2-Mini con LoRA en una H200.
 # Copia de examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml (Halo db5cca3f) con estos cambios:
-# 200 filas de ultrachat, filas de 2048 tokens, 4 pasos, sin evaluación y un solo guardado al final.
+# nuestro dataset de impuestos, filas de 4096 tokens, 4 pasos, sin evaluación y un solo guardado al final.
 
 # --- Model ---
 model_name_or_path: thinkingmachines/Inkling-2-Mini
+model_revision: fcd43a4241eb71e9f56f5f4d4bb125438cc613d9
 pad_token: "<|endoftext|>"
 moe_balancing: none
 
@@ -12,16 +13,17 @@ use_peft: true
 lora_dropout: 0.0
 lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
 
-# --- Dataset (datos de juguete) ---
+# --- Dataset ---
 dataset:
-- HuggingFaceH4/ultrachat_200k@train_sft[:200]
+- /workspace/colombia_tax/sft/train.jsonl
 conversation_field: messages
+reasoning_effort_field: reasoning_effort
 assistant_message_template: "<|message_model|>"
 dataset_num_proc: 4
 
 # --- Sequence ---
 packing: true
-max_length: 2048
+max_length: 4096
 per_device_train_batch_size: 1
 gradient_accumulation_steps: 2
 gradient_checkpointing_kwargs:

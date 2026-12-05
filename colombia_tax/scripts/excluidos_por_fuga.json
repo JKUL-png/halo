@@ -1,0 +1,27 @@
+{
+  "_que_es": "Filas de train_all.jsonl (contando desde 0) que preguntan lo mismo que una pregunta de la evaluación, aunque con otras palabras. Revisadas a mano el 2026-12-04 a partir de los pares con parecido >= 0,27 que lista verificar_fuga.py. Se excluyen del entrenamiento para que el modelo no vea el examen.",
+  "excluidas": {
+    "2": "EVAL-001 (tarifa general del IVA) y EVAL-151 (mismo cálculo con $2.500.000)",
+    "10": "EVAL-055 (a quiénes no se les practica retención, art. 369)",
+    "16": "EVAL-071 (tope de 1.340 UVT para rentas exentas y deducciones)",
+    "18": "EVAL-093 (valor de la UVT en 2026)",
+    "23": "EVAL-018 (base del IVA por silla en el bingo)",
+    "36": "EVAL-010 (tiquete internacional de ida y regreso)",
+    "37": "EVAL-021 (causación del IVA en el servicio telefónico)",
+    "77": "EVAL-001 (tarifa general del IVA)",
+    "122": "EVAL-025 (cómo se determina el IVA a pagar, art. 483)",
+    "163": "EVAL-061 (periodicidad de la declaración de retenciones)",
+    "209": "EVAL-080 (número de cédulas de las personas naturales)",
+    "211": "EVAL-084 (ingresos de la cédula de pensiones)",
+    "216": "EVAL-071 (tope de rentas exentas y deducciones de la cédula general)",
+    "218": "EVAL-088 (topes indicativos de costos y gastos, art. 336-1)",
+    "231": "EVAL-085 (el certificado de ingresos y retenciones reemplaza la declaración)",
+    "246": "EVAL-074 (tope mensual de pagos de salud, 16 UVT)",
+    "247": "EVAL-075 (tope mensual por dependientes, 32 UVT)",
+    "263": "EVAL-093 (valor de la UVT en 2026)",
+    "282": "EVAL-094 (valor de la UVT en el año base 2006)",
+    "342": "EVAL-083 (qué son rentas de capital)",
+    "420": "EVAL-062 (base de la retención sobre rendimientos financieros)",
+    "555": "EVAL-029 (créditos incobrables e impuestos descontables)"
+  }
+}

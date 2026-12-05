@@ -1,0 +1,194 @@
+"""Evalúa un modelo en las 150 preguntas de impuestos de Colombia. Califica solo, sin APIs ni claves.
+
+Uso (un solo comando; el mismo para el modelo base y para el nuestro):
+  python colombia_tax/eval/evaluar.py --seed 0 --output_dir /tmp/ct_eval/base
+  python colombia_tax/eval/evaluar.py --adapter <repo HF o carpeta del adaptador> --seed 0 --output_dir /tmp/ct_eval/lora
+
+Genera con transformers (model.generate). Ningún motor de inferencia ha servido adaptadores de
+Inkling-2-Mini, y from_pretrained pasa sus expertos a bf16, así que el adaptador LoRA de atención se
+carga con PEFT sobre el modelo base. Todo es público: modelo base fijado por revisión, adaptador en HF.
+
+Cada pregunta pide terminar con "Respuesta final: ...". Se califica:
+  - opcion_multiple: la letra (A-D) de la respuesta final; si no hay letra, la única opción cuyo texto aparece;
+  - cifra y calculo: algún número de la respuesta final igual a la respuesta normalizada (formato
+    colombiano 1.234.567,89 o inglés 1,234,567.89);
+  - articulo: el número de artículo exacto (437-1 no vale por 437-12).
+Si el modelo no escribe la línea "Respuesta final", se usan la primera y la última línea de su respuesta
+(la misma regla para los dos modelos).
+Escribe respuestas.jsonl (texto completo y nota de cada pregunta) y resultado.json (exactitud total,
+por tipo y por tema).
+"""
+import argparse
+import json
+import re
+import time
+import unicodedata
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+MODELO = "thinkingmachines/Inkling-2-Mini"
+REVISION = "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9"  # fijada el 2026-12-04
+
+INSTRUCCION = {
+    "opcion_multiple": "Responde en español. Explica brevemente con base en el Estatuto Tributario y termina con una "
+                       "última línea exactamente así: \"Respuesta final: <letra>\" (A, B, C o D).",
+    "cifra": "Responde en español. Explica brevemente citando el artículo del Estatuto Tributario y termina con una "
+             "última línea exactamente así: \"Respuesta final: <cifra>\".",
+    "calculo": "Responde en español. Muestra el cálculo paso a paso y termina con una última línea exactamente así: "
+               "\"Respuesta final: <valor en pesos>\".",
+    "articulo": "Responde en español y termina con una última línea exactamente así: "
+                "\"Respuesta final: <número del artículo>\".",
+}
+
+
+# ----------------------------------------------------------------------------------------- calificación
+def _norm(s):
+    s = unicodedata.normalize("NFKD", s or "")
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn").lower()
+    return re.sub(r"\s+", " ", re.sub(r"[*_`]", "", s)).strip()
+
+
+def lineas_a_calificar(texto):
+    lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
+    finales = [l for l in lineas if re.search(r"respuesta\s+final", _norm(l))]
+    if finales:
+        ultima = finales[-1]
+        return [re.split(r"(?i)respuesta\s+final\s*:?", ultima.replace("*", ""), maxsplit=1)[-1]]
+    return [lineas[0], lineas[-1]] if lineas else []
+
+
+def numeros(texto):
+    out = set()
+    for m in re.finditer(r"\d[\d.,]*\d|\d", texto):
+        t = m.group(0)
+        if re.fullmatch(r"\d{1,3}(\.\d{3})+(,\d+)?", t):      # 1.234.567,89
+            t = t.replace(".", "").replace(",", ".")
+        elif re.fullmatch(r"\d{1,3}(\.\d{3})+\.\d{2}", t):    # 20.000.00 (centavos con punto, como en el art. 868)
+            t = t[:-3].replace(".", "") + t[-3:]
+        elif re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", t):    # 1,234,567.89
+            t = t.replace(",", "")
+        else:
+            t = t.replace(",", ".")
+            if t.count(".") > 1:
+                t = t.replace(".", "")
+        try:
+            out.add(Decimal(t))
+        except InvalidOperation:
+            pass
+    return out
+
+
+def calificar(q, texto):
+    cand = lineas_a_calificar(texto)
+    junto = " ".join(cand)
+    tipo = q["tipo"]
+    if tipo == "opcion_multiple":
+        m = re.findall(r"(?<![A-Za-z])([ABCD])(?![A-Za-z])", junto.replace("*", ""))
+        if m:
+            return m[-1] == q["respuesta"]
+        presentes = [k for k, v in q["opciones"].items() if _norm(v) in _norm(texto)]
+        return presentes == [q["respuesta"]]
+    if tipo in ("cifra", "calculo"):
+        return Decimal(q["respuesta_normalizada"]) in numeros(junto)
+    if tipo == "articulo":
+        art = re.escape(q["respuesta_normalizada"])
+        return re.search(rf"(?<![\d-]){art}(?![\d-]|\.\d)", junto) is not None
+    raise ValueError(f"tipo desconocido {tipo}")
+
+
+def prompt_de(q):
+    texto = q["pregunta"]
+    if q["tipo"] == "opcion_multiple":
+        texto += "\n\n" + "\n".join(f"{k}) {v}" for k, v in sorted(q["opciones"].items()))
+    return f"{texto}\n\n{INSTRUCCION[q['tipo']]}"
+
+
+def texto_respuesta(crudo):
+    """Del texto generado (con tokens especiales) se queda con el último bloque <|content_text|>."""
+    partes = crudo.split("<|content_text|>")
+    t = partes[-1] if len(partes) > 1 else crudo
+    t = re.split(r"<\|(?:end_message|content_model_end_sampling|message_\w+)\|>", t)[0]
+    return re.sub(r"<\|[^|]*\|>", "", t).strip()
+
+
+# ----------------------------------------------------------------------------------------- generación
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default=MODELO)
+    ap.add_argument("--revision", default=REVISION)
+    ap.add_argument("--adapter", default=None, help="adaptador LoRA (repo de HF o carpeta); sin él, el modelo base")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--output_dir", required=True)
+    ap.add_argument("--questions", default=str(AQUI / "preguntas_eval.jsonl"))
+    ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--batch_size", type=int, default=16)
+    ap.add_argument("--max_new_tokens", type=int, default=1024)
+    ap.add_argument("--temperature", type=float, default=0.7)
+    ap.add_argument("--top_p", type=float, default=0.95)
+    args = ap.parse_args()
+
+    import torch
+    import transformers
+    from transformers import AutoTokenizer
+
+    preguntas = [json.loads(l) for l in open(args.questions, encoding="utf-8") if l.strip()][: args.limit]
+    out = Path(args.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+
+    tok = AutoTokenizer.from_pretrained(args.model, revision=args.revision)
+    tok.padding_side = "left"
+    if tok.pad_token is None:
+        tok.pad_token = "<|endoftext|>"
+    cargador = getattr(transformers, "AutoModelForImageTextToText", None) or transformers.AutoModelForCausalLM
+    model = cargador.from_pretrained(args.model, revision=args.revision, dtype=torch.bfloat16, device_map="cuda")
+    if args.adapter:
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, args.adapter)
+    model.eval()
+
+    textos = [tok.apply_chat_template([{"role": "user", "content": prompt_de(q)}], tokenize=False,
+                                      reasoning_effort="none") for q in preguntas]
+    t0 = time.time()
+    filas = []
+    for i in range(0, len(preguntas), args.batch_size):
+        lote = preguntas[i:i + args.batch_size]
+        enc = tok(textos[i:i + args.batch_size], return_tensors="pt", padding=True, add_special_tokens=False).to("cuda")
+        torch.manual_seed(args.seed * 100003 + i)  # reproducible por semilla y por lote
+        with torch.no_grad():
+            gen = model.generate(**enc, max_new_tokens=args.max_new_tokens, do_sample=True,
+                                 temperature=args.temperature, top_p=args.top_p, pad_token_id=tok.pad_token_id)
+        for q, g in zip(lote, gen[:, enc["input_ids"].shape[1]:]):
+            crudo = tok.decode(g, skip_special_tokens=False)
+            resp = texto_respuesta(crudo)
+            filas.append({"id": q["id"], "tema": q["tema"], "tipo": q["tipo"], "correcta": calificar(q, resp),
+                          "esperada": q["respuesta"], "respuesta": resp, "crudo": crudo})
+        print(f"{len(filas)}/{len(preguntas)} preguntas, {time.time() - t0:.0f} s", flush=True)
+
+    with open(out / "respuestas.jsonl", "w", encoding="utf-8", newline="\n") as f:
+        for r in filas:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    por = lambda clave: {k: round(sum(v) / len(v), 4) for k, v in agrupar(filas, clave).items()}  # noqa: E731
+    resultado = {
+        "metric": "exactitud en 150 preguntas de impuestos de Colombia",
+        "accuracy": round(sum(r["correcta"] for r in filas) / len(filas), 4),
+        "n": len(filas), "por_tipo": por("tipo"), "por_tema": por("tema"),
+        "model": args.model, "revision": args.revision, "adapter": args.adapter, "seed": args.seed,
+        "sampling": {"temperature": args.temperature, "top_p": args.top_p, "max_new_tokens": args.max_new_tokens,
+                     "reasoning_effort": "none"},
+        "segundos": round(time.time() - t0),
+    }
+    (out / "resultado.json").write_text(json.dumps(resultado, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps(resultado, ensure_ascii=False))
+
+
+def agrupar(filas, clave):
+    g = defaultdict(list)
+    for r in filas:
+        g[r[clave]].append(r["correcta"])
+    return g
+
+
+if __name__ == "__main__":
+    main()

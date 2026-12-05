@@ -1,0 +1,4 @@
+train_raw.jsonl
+train_all.jsonl
+lotes/
+sft/
