@@ -1,0 +1,51 @@
+# Inkling-2-Mini: LoRA SFT para explicar en español normas de impuestos de Colombia (IVA, retención en la fuente,
+# renta de personas naturales y UVT). Halo Competition, track ft-inkling.
+# Parte de examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml (Halo db5cca3f). Cambios:
+#   - dataset: 618 ejemplos (colombia_tax/gen + scripts/preparar_sft.py), con reasoning_effort "none" por fila;
+#   - filas empaquetadas de 4096 tokens (el dataset tiene ~208k tokens: ~51 filas por época);
+#   - 4 de acumulación (con 16 habría ~3 pasos por época), 3 épocas, 5% aparte para la pérdida de validación;
+#   - revisión del modelo y semilla fijadas.
+
+# --- Model ---
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+model_revision: fcd43a4241eb71e9f56f5f4d4bb125438cc613d9
+pad_token: "<|endoftext|>"
+moe_balancing: none
+
+# --- LoRA (r=16, alpha 32 por defecto, sobre la atención de la torre de texto, igual que el ejemplo oficial) ---
+use_peft: true
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Dataset ---
+dataset:
+- /workspace/colombia_tax/sft/train.jsonl
+conversation_field: messages
+reasoning_effort_field: reasoning_effort
+assistant_message_template: "<|message_model|>"
+test_size: 0.05
+dataset_num_proc: 4
+
+# --- Sequence ---
+packing: true
+max_length: 4096
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Optimizer & LR ---
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 3
+num_train_epochs: 3.0
+seed: 42
+
+# --- Checkpointing, eval y logs ---
+output_dir: checkpoints/inkling2-mini-colombia-lora
+save_strategy: epoch
+save_total_limit: 3
+eval_strategy: epoch
+logging_steps: 1
+report_to: none

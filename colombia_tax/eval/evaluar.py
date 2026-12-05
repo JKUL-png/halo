@@ -10,6 +10,8 @@ LoRA de atención se carga con PEFT sobre el modelo base, por el mismo camino qu
 convert_to_bf16.py --check_inference (load_model: repara los buffers que transformers deja sin inicializar).
 Todo es público: modelo base fijado por revisión, adaptador en HF.
 
+El chat se arma con reasoning_effort "none", como el entrenamiento, y la respuesta se abre con
+<|message_model|><|content_text|> (sin bloque de pensamiento), igual para el modelo base y para el nuestro.
 Cada pregunta pide terminar con "Respuesta final: ...". Se califica:
   - opcion_multiple: la letra (A-D) de la respuesta final; si no hay letra, la única opción cuyo texto aparece;
   - cifra y calculo: algún número de la respuesta final igual a la respuesta normalizada (formato
@@ -32,6 +34,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 MODELO = "thinkingmachines/Inkling-2-Mini"
 REVISION = "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9"  # fijada el 2026-12-04
+INICIO_RESPUESTA = "<|message_model|><|content_text|>"  # el turno del asistente sin bloque de pensamiento
 
 INSTRUCCION = {
     "opcion_multiple": "Responde en español. Explica brevemente con base en el Estatuto Tributario y termina con una "
@@ -150,8 +153,12 @@ def main():
         model = load_model(args.model, "causal_lm", revision=args.revision, device_map="cuda", dtype=torch.bfloat16)
     model.eval()
 
+    # Aun con "Thinking effort level: 0", Inkling-2-Mini abre un bloque <|content_thinking|> (en inglés) que se
+    # come los tokens antes de responder. La respuesta se abre como en el entrenamiento, donde cada turno del
+    # asistente empieza con <|message_model|><|content_text|>, y así se hace para los dos modelos.
     textos = [tok.apply_chat_template([{"role": "user", "content": prompt_de(q)}], tokenize=False,
-                                      reasoning_effort="none") for q in preguntas]
+                                      reasoning_effort="none") + INICIO_RESPUESTA for q in preguntas]
+    print("prompt de ejemplo:", repr(textos[0][-400:]), flush=True)
     t0 = time.time()
     filas = []
     for i in range(0, len(preguntas), args.batch_size):
