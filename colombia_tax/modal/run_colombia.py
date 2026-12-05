@@ -1,10 +1,14 @@
-"""Entrenamiento real y evaluación de Inkling-2-Mini (impuestos de Colombia) en una H200 de Modal.
+"""Entrenamiento y evaluación de Inkling-2-Mini (impuestos de Colombia) en H200 de Modal.
 
 Usa el Volume "halo-runs" donde smoke_inkling.py::descargar dejó el modelo.
   python -m modal run colombia_tax/modal/run_colombia.py::evaluar --tag base --seeds 0,1,2
-  python -m modal run colombia_tax/modal/run_colombia.py::entrenar
-  python -m modal run colombia_tax/modal/run_colombia.py::evaluar --tag lora --adapter /mnt/halo/checkpoints/<run>/checkpoint-N --seeds 0,1,2
-Cada función tiene timeout, y Modal apaga la GPU al terminar.
+  python -m modal run colombia_tax/modal/run_colombia.py::entrenar --corrida lora       # corrida 0 (r16, 3 épocas)
+  python -m modal run colombia_tax/modal/run_colombia.py::entrenar --corrida r64        # corrida 1
+  python -m modal run colombia_tax/modal/run_colombia.py::entrenar --corrida expertos   # corrida 2
+  python -m modal run colombia_tax/modal/run_colombia.py::evaluar --tag lora --adapter /mnt/halo/checkpoints/<run>/checkpoint-N
+  python -m modal run colombia_tax/modal/run_colombia.py::evaluar --tag expertos --weights /mnt/halo/checkpoints/<run>/checkpoint-N
+Una prueba corta: entrenar --corrida expertos --max-steps 2 --sufijo smoke, y evaluar --limit 8.
+Cada semilla se evalúa en su propia H200, en paralelo. Cada función tiene timeout, y Modal apaga la GPU al terminar.
 """
 from pathlib import Path
 
@@ -12,9 +16,14 @@ import modal
 
 HALO_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 CT = Path(__file__).resolve().parent.parent
-CONFIG = "examples/sft/inkling2/inkling2-mini-colombia-lora.yaml"
 VOLUMEN = "/mnt/halo"
-SALIDA = f"{VOLUMEN}/checkpoints/inkling2-mini-colombia-lora"
+# corrida -> config de Halo (en el repo, examples/sft/inkling2/<nombre>)
+CORRIDAS = {
+    "lora": "inkling2-mini-colombia-lora.yaml",
+    "r64": "inkling2-mini-colombia-r64.yaml",
+    "expertos": "inkling2-mini-colombia-expertos.yaml",
+}
+EJEMPLOS = "examples/sft/inkling2"
 
 app = modal.App("colombia-tax-run")
 image = (
@@ -33,60 +42,67 @@ image = (
             "HALO_IN_CONTAINER": "1",
         }
     )
-    .add_local_file(CT / "modal" / "inkling2-mini-colombia-lora.yaml", f"/workspace/{CONFIG}")
     .add_local_file(CT / "sft" / "train.jsonl", "/workspace/colombia_tax/sft/train.jsonl")
     .add_local_file(CT / "eval" / "evaluar.py", "/workspace/colombia_tax/eval/evaluar.py")
     .add_local_file(CT / "eval" / "preguntas_eval.jsonl", "/workspace/colombia_tax/eval/preguntas_eval.jsonl")
 )
+for _nombre in CORRIDAS.values():
+    image = image.add_local_file(CT / "modal" / _nombre, f"/workspace/{EJEMPLOS}/{_nombre}")
 volume = modal.Volume.from_name("halo-runs", create_if_missing=True, version=2)
 hf_secret = modal.Secret.from_name("huggingface-secret")
 
 
-@app.function(image=image, gpu="H200", volumes={VOLUMEN: volume}, secrets=[hf_secret], timeout=75 * 60)
-def entrenar_remoto() -> int:
+@app.function(image=image, gpu="H200", volumes={VOLUMEN: volume}, secrets=[hf_secret], timeout=90 * 60)
+def entrenar_remoto(corrida: str, max_steps: int = 0, sufijo: str = "") -> int:
     import os
     import time
 
     import whitehalo as wh
 
     os.chdir("/workspace")
+    salida = f"{VOLUMEN}/checkpoints/{Path(CORRIDAS[corrida]).stem}{'-' + sufijo if sufijo else ''}"
+    overrides = [wh.override("output_dir", salida)]
+    if max_steps:
+        overrides += [wh.override("max_steps", str(max_steps)), wh.override("save_strategy", "steps"),
+                      wh.override("save_steps", str(max_steps)), wh.override("eval_strategy", "no")]
+    print("salida:", salida, flush=True)
     t0 = time.time()
-    result = wh.sft(wh.example(CONFIG), overrides=[wh.override("output_dir", SALIDA)])
+    result = wh.sft(wh.example(f"{EJEMPLOS}/{CORRIDAS[corrida]}"), overrides=overrides)
     print(f"SFT terminó con código {result.returncode} en {time.time() - t0:.0f} s", flush=True)
     volume.commit()
-    for p in sorted(Path(SALIDA).glob("checkpoint-*")):
+    for p in sorted(Path(salida).glob("checkpoint-*")):
         print(p.name, sorted(x.name for x in p.iterdir()))
     return result.returncode
 
 
-@app.function(image=image, gpu="H200", volumes={VOLUMEN: volume}, secrets=[hf_secret], timeout=110 * 60)
-def evaluar_remoto(tag: str, adapter: str, seeds: str, limit: int) -> list:
+@app.function(image=image, gpu="H200", volumes={VOLUMEN: volume}, secrets=[hf_secret], timeout=60 * 60)
+def evaluar_remoto(tag: str, adapter: str, weights: str, seed: int, limit: int) -> dict:
     import json
     import subprocess
 
-    resultados = []
-    for seed in [int(s) for s in seeds.split(",")]:
-        out = f"{VOLUMEN}/eval/{tag}-seed{seed}"
-        cmd = ["python", "/workspace/colombia_tax/eval/evaluar.py", "--seed", str(seed), "--output_dir", out]
-        if adapter:
-            cmd += ["--adapter", adapter]
-        if limit:
-            cmd += ["--limit", str(limit)]
-        print("$", " ".join(cmd), flush=True)
-        subprocess.run(cmd, check=True)
-        volume.commit()
-        resultados.append(json.loads(Path(out, "resultado.json").read_text(encoding="utf-8")))
-    return resultados
+    out = f"{VOLUMEN}/eval/{tag}-seed{seed}"
+    cmd = ["python", "/workspace/colombia_tax/eval/evaluar.py", "--seed", str(seed), "--output_dir", out]
+    if adapter:
+        cmd += ["--adapter", adapter]
+    if weights:
+        cmd += ["--weights", weights]
+    if limit:
+        cmd += ["--limit", str(limit)]
+    print("$", " ".join(cmd), flush=True)
+    subprocess.run(cmd, check=True)
+    volume.commit()
+    return json.loads(Path(out, "resultado.json").read_text(encoding="utf-8"))
 
 
 @app.local_entrypoint()
-def entrenar() -> None:
-    print("código de salida:", entrenar_remoto.remote())
+def entrenar(corrida: str = "lora", max_steps: int = 0, sufijo: str = "") -> None:
+    print("código de salida:", entrenar_remoto.remote(corrida, max_steps, sufijo))
 
 
 @app.local_entrypoint()
-def evaluar(tag: str, seeds: str = "0,1,2", adapter: str = "", limit: int = 0) -> None:
+def evaluar(tag: str, seeds: str = "0,1,2", adapter: str = "", weights: str = "", limit: int = 0) -> None:
     import json
 
-    for r in evaluar_remoto.remote(tag, adapter, seeds, limit):
+    args = [(tag, adapter, weights, int(s), limit) for s in seeds.split(",")]
+    for r in evaluar_remoto.starmap(args):
         print(json.dumps(r, ensure_ascii=False))

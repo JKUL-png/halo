@@ -9,7 +9,11 @@ divergir.
 import json
 import os
 import re
+import sys
 from decimal import Decimal, ROUND_HALF_UP
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import respuesta_final  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FUENTES = os.path.join(ROOT, "fuentes", "articulos_publicable.jsonl")
@@ -138,6 +142,8 @@ def ex(q, a, ids, year, art=None, computos=()):
     # Se cierra siempre con la misma nota, salvo que la respuesta ya la traiga.
     if "consulte a un contador" not in a:
         a = a + "\n\n" + NOTA
+    # La evaluación pide cerrar con "Respuesta final: ..."; el valor sale del propio ejemplo (respuesta_final.py).
+    a = respuesta_final.agregar(q, a)
     if art is None:
         if all(i.startswith("ET-") for i in ids):
             arts = [SRC[i]["articulo"] for i in ids]

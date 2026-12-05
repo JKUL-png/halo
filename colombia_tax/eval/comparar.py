@@ -1,11 +1,12 @@
-"""Compara dos evaluaciones (por ejemplo, el modelo base y el entrenado) a partir de sus respuestas.jsonl.
+"""Compara el modelo base con uno o varios modelos entrenados a partir de sus respuestas.jsonl.
 
-Uso: python colombia_tax/eval/comparar.py --base <dir_seed0> <dir_seed1> ... --lora <dir_seed0> <dir_seed1> ...
-     [--preguntas colombia_tax/eval/preguntas_eval.jsonl] [--salida comparacion.json]
+Uso: python colombia_tax/eval/comparar.py --base <dir_seed0> <dir_seed1> ... \
+       --modelo lora <dir_seed0> ... --modelo r64 <dir_seed0> ... [--modelo expertos ...] \
+       [--preguntas colombia_tax/eval/preguntas_eval.jsonl] [--salida comparacion.json]
 
 Imprime, para cada modelo, la exactitud media y la de cada semilla, por tema y por tipo, y el porcentaje
 de respuestas que traen la línea "Respuesta final:". También la exactitud solo sobre respuestas que sí la traen,
-para separar "no sabe" de "no siguió el formato". Lista las preguntas donde el entrenado mejoró o empeoró
+para separar "no sabe" de "no siguió el formato". Para cada modelo lista las preguntas donde mejoró o empeoró
 (aciertos sumados sobre las semillas) con un ejemplo de cada respuesta.
 """
 import argparse
@@ -56,35 +57,48 @@ def resumen(corridas):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", nargs="+", required=True)
-    ap.add_argument("--lora", nargs="+", required=True)
+    ap.add_argument("--lora", nargs="+", default=None, help="atajo de --modelo lora <dirs>")
+    ap.add_argument("--modelo", nargs="+", action="append", default=[],
+                    help="nombre seguido de sus carpetas (una por semilla); se puede repetir")
     ap.add_argument("--preguntas", default=str(Path(__file__).resolve().parent / "preguntas_eval.jsonl"))
     ap.add_argument("--salida", default=None)
     ap.add_argument("--ejemplos", type=int, default=3)
     args = ap.parse_args()
+    modelos = ([["lora"] + args.lora] if args.lora else []) + args.modelo
+    if not modelos:
+        raise SystemExit("falta al menos un modelo (--lora o --modelo)")
     preguntas = {json.loads(l)["id"]: json.loads(l) for l in open(args.preguntas, encoding="utf-8") if l.strip()}
-    base, lora = cargar(args.base), cargar(args.lora)
-    out = {"base": resumen(base), "lora": resumen(lora)}
+    base = cargar(args.base)
+    out = {"base": resumen(base)}
+    for nombre, *dirs in modelos:
+        out[nombre] = resumen(cargar(dirs))
+    out["contra_base"] = {nombre: contra_base(preguntas, base, cargar(dirs), args.ejemplos) for nombre, *dirs in modelos}
+    texto = json.dumps(out, ensure_ascii=False, indent=1)
+    if args.salida:
+        Path(args.salida).write_text(texto, encoding="utf-8")
+    print(texto)
 
+
+def contra_base(preguntas, base, otro, n_ejemplos):
+    """Preguntas donde el modelo mejoró o empeoró frente al base (aciertos sumados sobre las semillas)."""
     aciertos = defaultdict(lambda: [0, 0])
     for qid in preguntas:
         aciertos[qid][0] = sum(c[qid]["correcta"] for c in base if qid in c)
-        aciertos[qid][1] = sum(c[qid]["correcta"] for c in lora if qid in c)
+        aciertos[qid][1] = sum(c[qid]["correcta"] for c in otro if qid in c)
     diffs = sorted(((l - b, qid) for qid, (b, l) in aciertos.items()), reverse=True)
 
     def ejemplo(qid):
         q = preguntas[qid]
         return {"id": qid, "tema": q["tema"], "tipo": q["tipo"], "pregunta": q["pregunta"], "esperada": q["respuesta"],
-                "aciertos_base": aciertos[qid][0], "aciertos_lora": aciertos[qid][1], "de": len(base),
-                "respuesta_base": base[0][qid]["respuesta"], "respuesta_lora": lora[0][qid]["respuesta"]}
+                "aciertos_base": aciertos[qid][0], "aciertos_modelo": aciertos[qid][1], "de": len(base),
+                "respuesta_base": base[0][qid]["respuesta"], "respuesta_modelo": otro[0][qid]["respuesta"]}
 
-    out["mejoro"] = [ejemplo(q) for d, q in diffs if d > 0][: args.ejemplos]
-    out["empeoro"] = [ejemplo(q) for d, q in reversed(diffs) if d < 0][: args.ejemplos]
-    out["conteo"] = {"mejoro": sum(d > 0 for d, _ in diffs), "empeoro": sum(d < 0 for d, _ in diffs),
-                     "igual": sum(d == 0 for d, _ in diffs)}
-    texto = json.dumps(out, ensure_ascii=False, indent=1)
-    if args.salida:
-        Path(args.salida).write_text(texto, encoding="utf-8")
-    print(texto)
+    return {
+        "conteo": {"mejoro": sum(d > 0 for d, _ in diffs), "empeoro": sum(d < 0 for d, _ in diffs),
+                   "igual": sum(d == 0 for d, _ in diffs)},
+        "mejoro": [ejemplo(q) for d, q in diffs if d > 0][:n_ejemplos],
+        "empeoro": [ejemplo(q) for d, q in reversed(diffs) if d < 0][:n_ejemplos],
+    }
 
 
 if __name__ == "__main__":

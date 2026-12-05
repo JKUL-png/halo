@@ -1,0 +1,55 @@
+# Inkling-2-Mini: LoRA SFT para explicar en español normas de impuestos de Colombia. Halo Competition, track ft-inkling.
+# Corrida 2: LoRA sobre los expertos (MoE), con el dataset de la corrida 1 (línea "Respuesta final: ...") y 4 épocas.
+#   - Targets como pide agent-docs/models/inkling2.md: lista [o_proj.linear, gate_up_proj, down_proj]. Una regex
+#     dejaría fuera a los expertos, y estos nombres no tocan la torre de visión. Los expertos se entrenan como
+#     adaptadores agrupados nativos de Halo (capas EP, activas a EP1 porque use_grouped_gemm viene encendido);
+#     o_proj.linear va por PEFT. Las dos mitades comparten rango y escala: r16 / alpha 32.
+#   - merge_expert_lora_on_save: PEFT no lee los adaptadores agrupados [E, in, r], así que cada checkpoint se guarda
+#     fusionado (bf16, se carga con from_pretrained) y deja el adaptador sin fusionar en resume_adapter/.
+
+# --- Model ---
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+model_revision: fcd43a4241eb71e9f56f5f4d4bb125438cc613d9
+pad_token: "<|endoftext|>"
+moe_balancing: none
+
+# --- LoRA (r=16, alpha 32) sobre los expertos y la proyección de salida de la atención ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules: [o_proj.linear, gate_up_proj, down_proj]
+merge_expert_lora_on_save: true
+
+# --- Dataset ---
+dataset:
+- /workspace/colombia_tax/sft/train.jsonl
+conversation_field: messages
+reasoning_effort_field: reasoning_effort
+assistant_message_template: "<|message_model|>"
+test_size: 0.05
+dataset_num_proc: 4
+
+# --- Sequence ---
+packing: true
+max_length: 4096
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Optimizer & LR ---
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 3
+num_train_epochs: 4.0
+seed: 42
+
+# --- Checkpointing, eval y logs ---
+output_dir: checkpoints/inkling2-mini-colombia-expertos
+save_strategy: epoch
+save_total_limit: 1  # cada checkpoint fusionado pesa ~53 GB
+eval_strategy: epoch
+logging_steps: 1
+report_to: none

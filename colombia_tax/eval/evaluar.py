@@ -3,11 +3,14 @@
 Uso (un solo comando; el mismo para el modelo base y para el nuestro):
   python colombia_tax/eval/evaluar.py --seed 0 --output_dir /tmp/ct_eval/base
   python colombia_tax/eval/evaluar.py --adapter <repo HF o carpeta del adaptador> --seed 0 --output_dir /tmp/ct_eval/lora
+  python colombia_tax/eval/evaluar.py --weights <checkpoint fusionado> --seed 0 --output_dir /tmp/ct_eval/expertos
 
 Genera con transformers (model.generate) dentro de la imagen de Halo. Ningún motor de inferencia ha
 servido adaptadores de Inkling-2-Mini, y from_pretrained pasa sus expertos a bf16, así que el adaptador
 LoRA de atención se carga con PEFT sobre el modelo base, por el mismo camino que usa Halo en
 convert_to_bf16.py --check_inference (load_model: repara los buffers que transformers deja sin inicializar).
+Un LoRA sobre los expertos no se carga con PEFT (Halo los guarda como adaptadores agrupados); su corrida guarda el
+checkpoint ya fusionado (merge_expert_lora_on_save) y se evalúa con --weights, con el tokenizer del modelo base.
 Todo es público: modelo base fijado por revisión, adaptador en HF.
 
 El chat se arma con reasoning_effort "none", como el entrenamiento, y la respuesta se abre con
@@ -128,6 +131,7 @@ def main():
     ap.add_argument("--model", default=MODELO)
     ap.add_argument("--revision", default=REVISION)
     ap.add_argument("--adapter", default=None, help="adaptador LoRA (repo de HF o carpeta); sin él, el modelo base")
+    ap.add_argument("--weights", default=None, help="checkpoint completo ya fusionado (p. ej. LoRA de expertos)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--output_dir", required=True)
     ap.add_argument("--questions", default=str(AQUI / "preguntas_eval.jsonl"))
@@ -151,7 +155,11 @@ def main():
     if tok.pad_token is None:
         tok.pad_token = "<|endoftext|>"
     # El adaptador guarda el modelo base y su revisión en adapter_config.json; Halo carga ese base y le aplica PEFT.
-    if args.adapter:
+    if args.adapter and args.weights:
+        raise SystemExit("--adapter y --weights son excluyentes")
+    if args.weights:
+        model = load_model(args.weights, "causal_lm", device_map="cuda", dtype=torch.bfloat16)
+    elif args.adapter:
         model = load_model(args.adapter, "causal_lm", is_peft=True, device_map="cuda", dtype=torch.bfloat16)
     else:
         model = load_model(args.model, "causal_lm", revision=args.revision, device_map="cuda", dtype=torch.bfloat16)
@@ -189,7 +197,7 @@ def main():
         "accuracy": round(sum(r["correcta"] for r in filas) / len(filas), 4),
         "n": len(filas), "por_tipo": por("tipo"), "por_tema": por("tema"),
         "con_linea_final": round(sum(r["linea_final"] for r in filas) / len(filas), 4),
-        "model": args.model, "revision": args.revision, "adapter": args.adapter, "seed": args.seed,
+        "model": args.model, "revision": args.revision, "adapter": args.adapter, "weights": args.weights, "seed": args.seed,
         "sampling": {"temperature": args.temperature, "top_p": args.top_p, "max_new_tokens": args.max_new_tokens,
                      "reasoning_effort": "none"},
         "segundos": round(time.time() - t0),
