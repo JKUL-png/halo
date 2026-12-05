@@ -11,10 +11,12 @@ para separar "no sabe" de "no siguió el formato". Lista las preguntas donde el 
 import argparse
 import json
 import statistics
+import sys
 from collections import defaultdict
 from pathlib import Path
 
-from evaluar import tiene_linea_final
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # también con python -I
+from evaluar import tiene_linea_final  # noqa: E402
 
 TEMAS = ["iva", "retencion", "renta_pn", "uvt"]
 TIPOS = ["cifra", "calculo", "opcion_multiple", "articulo"]
