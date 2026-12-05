@@ -107,8 +107,8 @@ finetune:
   recipe: ""            # path of the Halo config you trained with
   command: ""           # the training command you ran. Its seed goes in result.seed.
   dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
+  dataset_code: "colombia_tax/gen"      # path of the code that generated it
+  generated_with: ["refuseless: deepseek-v4.1-flash-fast"]    # models that generated the data, each as "<service>: <model>"
   eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)

@@ -4,9 +4,11 @@ Uso (un solo comando; el mismo para el modelo base y para el nuestro):
   python colombia_tax/eval/evaluar.py --seed 0 --output_dir /tmp/ct_eval/base
   python colombia_tax/eval/evaluar.py --adapter <repo HF o carpeta del adaptador> --seed 0 --output_dir /tmp/ct_eval/lora
 
-Genera con transformers (model.generate). Ningún motor de inferencia ha servido adaptadores de
-Inkling-2-Mini, y from_pretrained pasa sus expertos a bf16, así que el adaptador LoRA de atención se
-carga con PEFT sobre el modelo base. Todo es público: modelo base fijado por revisión, adaptador en HF.
+Genera con transformers (model.generate) dentro de la imagen de Halo. Ningún motor de inferencia ha
+servido adaptadores de Inkling-2-Mini, y from_pretrained pasa sus expertos a bf16, así que el adaptador
+LoRA de atención se carga con PEFT sobre el modelo base, por el mismo camino que usa Halo en
+convert_to_bf16.py --check_inference (load_model: repara los buffers que transformers deja sin inicializar).
+Todo es público: modelo base fijado por revisión, adaptador en HF.
 
 Cada pregunta pide terminar con "Respuesta final: ...". Se califica:
   - opcion_multiple: la letra (A-D) de la respuesta final; si no hay letra, la única opción cuyo texto aparece;
@@ -130,7 +132,7 @@ def main():
     args = ap.parse_args()
 
     import torch
-    import transformers
+    from halo.checkpoint.tools.bf16_conversion import load_model  # carga oficial de Halo: repara buffers, aplica PEFT
     from transformers import AutoTokenizer
 
     preguntas = [json.loads(l) for l in open(args.questions, encoding="utf-8") if l.strip()][: args.limit]
@@ -141,11 +143,11 @@ def main():
     tok.padding_side = "left"
     if tok.pad_token is None:
         tok.pad_token = "<|endoftext|>"
-    cargador = getattr(transformers, "AutoModelForImageTextToText", None) or transformers.AutoModelForCausalLM
-    model = cargador.from_pretrained(args.model, revision=args.revision, dtype=torch.bfloat16, device_map="cuda")
+    # El adaptador guarda el modelo base y su revisión en adapter_config.json; Halo carga ese base y le aplica PEFT.
     if args.adapter:
-        from peft import PeftModel
-        model = PeftModel.from_pretrained(model, args.adapter)
+        model = load_model(args.adapter, "causal_lm", is_peft=True, device_map="cuda", dtype=torch.bfloat16)
+    else:
+        model = load_model(args.model, "causal_lm", revision=args.revision, device_map="cuda", dtype=torch.bfloat16)
     model.eval()
 
     textos = [tok.apply_chat_template([{"role": "user", "content": prompt_de(q)}], tokenize=False,
