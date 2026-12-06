@@ -25,6 +25,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval"))
 from comparar import cargar, resumen  # noqa: E402  same code that produced the manifest's numbers
+from evaluar import contradictoria, lineas_finales  # noqa: E402  the official grader's strict rule
 
 AQUI = Path(__file__).resolve().parent
 CT = AQUI.parents[1]  # colombia_tax/
@@ -197,10 +198,12 @@ def main():
         item = {"id": q["id"], "topic": q["tema"], "type": q["tipo"], "q": q["pregunta"], "opts": q["opciones"],
                 "ans": q["respuesta"], "art": q.get("articulo"), "url": q.get("url"), "src": q.get("fuente")}
         for rk in ("base", "experts"):
-            item[rk] = [{"ok": bool(a[q["id"]]["correcta"]), "txt": a[q["id"]]["respuesta"]} for a in ans[rk]]
+            item[rk] = [{"ok": bool(a[q["id"]]["correcta"]), "txt": a[q["id"]]["respuesta"],
+                         "contra": contradictoria(q, a[q["id"]]["respuesta"])} for a in ans[rk]]
         delta[q["id"]] = sum(x["ok"] for x in item["experts"]) - sum(x["ok"] for x in item["base"])
         item["delta"] = delta[q["id"]]
         questions.append(item)
+    qid_items = {i["id"]: i for i in questions}
     better = sum(d > 0 for d in delta.values())
     worse = sum(d < 0 for d in delta.values())
     lim = M["limitations"]
@@ -208,7 +211,10 @@ def main():
     check((int(m.group(1)), int(m.group(2))) == (worse, better), f"better/worse {better}/{worse} != manifest")
     up = sorted((i for i in delta if delta[i] > 0), key=lambda i: (-delta[i], i))
     down = sorted((i for i in delta if delta[i] < 0), key=lambda i: (delta[i], i))
-    featured = {"better": up[:4], "worse": down[:4], "asked": ["EVAL-171", "EVAL-200"]}
+    # an answer whose final lines contradict each other is never shown as an example of improvement
+    contra = {i["id"] for i in questions if any(x["contra"] for x in i["base"] + i["experts"])}
+    featured = {"better": [i for i in up if i not in contra][:4], "worse": down[:4],
+                "asked": [i for i in ("EVAL-171", "EVAL-200") if i not in contra]}
 
     # ---- UVT values each model cites, against the DIAN values (eval answers)
     years = sorted((int(UVT_QUESTION.search(q["pregunta"]).group(1)), q) for q in Q if UVT_QUESTION.search(q["pregunta"]))
@@ -224,6 +230,30 @@ def main():
     check(all(c["ok"] for c in fin[0] + fin[2]), "final model no longer gets the first and last UVT year in every seed")
     check(all(c["val"] == real[2] and not c["ok"] for c in fin[1]), "final model no longer gives the next year's UVT for the middle year")
     base_figs = sum(c["val"] is not None for cell in uvt["models"][0]["cells"] for c in cell)
+
+    # ---- the stricter rule: previous score and contradictory answers, checked against the manifest
+    old = {}
+    for key, folder in (("base", "base"), ("experts", "expertos-fusion")):
+        rs = [json.loads((RES / f"{folder}-seed{s}" / "resultado.json").read_text(encoding="utf-8")) for s in SEEDS]
+        check(all("accuracy_regla_anterior" in r for r in rs), f"{folder}: not regraded with recalificar.py")
+        old[key] = {"seeds": [r["accuracy_regla_anterior"] for r in rs],
+                    "mean": d4(Decimal(sum(int((Decimal(str(r["accuracy_regla_anterior"])) * r["n"]).quantize(Decimal(1), ROUND_HALF_UP))
+                                       for r in rs)) / sum(r["n"] for r in rs)),  # back to correct counts, then the exact mean
+                    "contra": [r["contradictorias"] for r in rs]}
+    check(point("final model scored with the previous rule")["value"] == old["experts"]["mean"], "previous-rule point")
+    check(old["base"]["seeds"] == R["base"]["seeds"], "the base model's score changed under the strict rule")
+    n_contra = sum(old["experts"]["contra"])
+    check(len(set(old["experts"]["contra"])) == 1, "contradictory answers are not the same count on every seed")
+    contra_types = {i["type"] for i in questions for x in i["experts"] if x["contra"]}
+    check(contra_types == {"calculo"} and sum(old["base"]["contra"]) == 0, "contradictory answers are no longer all calculations of the final model")
+    m_r = find(r"(\d+) answers of the final model \((\d+) per seed, all calculations, none from the base model\)", lim, "rule change")
+    check((int(m_r.group(1)), int(m_r.group(2))) == (n_contra, old["experts"]["contra"][0]), "contradictory counts disagree with limitations")
+    m_o = find(r"Under the previous rule the final model scored ([\d.]+) \(([\d.]+) / ([\d.]+) / ([\d.]+)\)", lim, "previous-rule score")
+    check([float(x) for x in m_o.groups()] == [old["experts"]["mean"], *old["experts"]["seeds"]], "previous-rule score in limitations")
+
+    # the example quoted in the text: the first contradictory answer of the final model to EVAL-171
+    ex = next(x for x in qid_items["EVAL-171"]["experts"] if x["contra"])
+    ex_lines = [l.strip() for l in lineas_finales(ex["txt"])]
 
     # ---- numbers quoted from the manifest's own text
     desc, notes, cond = M["description"], M["notes"], res["conditions"]
@@ -269,6 +299,12 @@ def main():
         "fig_base": pct(S["cifra"]["base"]["mean"]), "fig_final": pct(S["cifra"]["experts"]["mean"]),
         "om_base": pct(S["opcion_multiple"]["base"]["mean"]), "om_final": pct(S["opcion_multiple"]["experts"]["mean"]),
         "n_better": better, "n_worse": worse,
+        "acc_old": pct(old["experts"]["mean"]), "acc_old_raw": f"{old['experts']['mean']}",
+        "old_seeds": " / ".join(str(x) for x in old["experts"]["seeds"]),
+        "ex_first": html.escape(ex_lines[0]), "ex_last": html.escape(ex_lines[-1]),
+        "n_contra": n_contra, "contra_seed": old["experts"]["contra"][0],
+        "calc_base": pct(S["calculo"]["base"]["mean"]), "calc_final": pct(S["calculo"]["experts"]["mean"]),
+        "iva_base": pct(S["iva"]["base"]["mean"]), "iva_final": pct(S["iva"]["experts"]["mean"]),
         "train_s": f"{E['train_runtime_s']}", "train_s_r16": f"{R['r16']['train_runtime_s']}",
         "train_s_r64": f"{R['r64']['train_runtime_s']}", "steps": E["steps"], "epochs": int(E["epochs"]),
         "r": E["r"], "alpha": E["alpha"], "lr": f"{E['lr']:g}", "max_len": num(E["max_length"]), "grad_acc": E["grad_acc"],

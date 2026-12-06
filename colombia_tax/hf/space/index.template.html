@@ -20,25 +20,25 @@
 
 <section class="tldr" aria-labelledby="tldr-title">
   <h2 id="tldr-title">TL;DR</h2>
-  <p>LoRA on the model's experts raised accuracy on {{n_q}} checkable tax questions from {{acc_base}} to {{acc_final}}, the mean of three eval seeds. LoRA on attention only, the recipe in Halo's example, changed how the model formats its answers but not how often they are right. Most of the gain is recalled figures: UVT values, rates and article numbers. The model also learned one figure wrong, and multiple choice did not improve.</p>
+  <p>LoRA on the model's experts raised accuracy on {{n_q}} checkable tax questions from {{acc_base}} to {{acc_final}}, the mean of three eval seeds. LoRA on attention only, the recipe in Halo's example, changed how the model formats its answers but not how often they are right. The gain is in recall: figures, article numbers and UVT values. Calculations got worse than the base, IVA ended slightly below it, and the model attached one UVT value to the wrong year. We made the grader stricter after reading the answers; under the earlier rule the fine-tuned score was {{acc_old}}.</p>
   <dl class="stats">
     <div><dt>{{acc_base}} → {{acc_final}}</dt><dd>Accuracy, base → fine-tuned. {{n_q}} questions, 3 eval seeds each.</dd></div>
     <div><dt>{{uvt_base}} → {{uvt_final}}</dt><dd>UVT questions ({{n_uvt}}): the tax unit's yearly value and conversions.</dd></div>
     <div><dt>{{art_base}} → {{art_final}}</dt><dd>Questions that ask which article of the code applies ({{n_articulo}}).</dd></div>
     <div><dt>{{train_s}} s</dt><dd>Training time on one H200: {{steps}} steps, {{epochs}} epochs.</dd></div>
   </dl>
-  <p class="note">Graded with no API and no judge model: the figure, option letter or article number in the answer's last line, <i>Respuesta final</i>. Eval seeds 0, 1 and 2 for each model.</p>
+  <p class="note">Graded with no API and no judge model: the figure, option letter or article number in the answer's <i>Respuesta final</i> line. An answer whose final lines contradict each other counts as wrong. Eval seeds 0, 1 and 2 for each model.</p>
 </section>
 
 <section aria-labelledby="read-title">
   <h2 id="read-title">Read the answers</h2>
-  <p>Every answer below is a real output from the eval, in Spanish, exactly as each model wrote it. Pick a question and a seed. The grader reads only the line that starts with <i>Respuesta final</i>.</p>
+  <p>Every answer below is a real output from the eval, in Spanish, exactly as each model wrote it. Pick a question and a seed. The grader reads the line that starts with <i>Respuesta final</i>, and an answer that gives two different final answers counts as wrong.</p>
 
   <figure class="player" id="explorer" aria-label="Question explorer with real answers from the base and fine-tuned models">
     <div id="explorer-ui"></div>
     <noscript><p>The explorer needs JavaScript. Every answer and grade is in <code>colombia_tax/resultados</code> in the repository, one folder per model and seed.</p></noscript>
   </figure>
-  <p class="note">Over the three seeds, {{n_better}} questions were answered correctly more often after fine-tuning and {{n_worse}} less often. The featured chips are the questions that moved most in each direction, picked by that count; EVAL-171 and EVAL-200 are there as well.</p>
+  <p class="note">Over the three seeds, {{n_better}} questions were answered correctly more often after fine-tuning and {{n_worse}} less often. The featured chips are the questions that moved most in each direction, picked by that count. A question where an answer gives two different final answers is never featured as an improvement; the explorer marks those answers with ⚠.</p>
 </section>
 
 <section aria-labelledby="why-title">
@@ -67,9 +67,16 @@
   <p>Attention LoRA leaves the expert MLPs untouched, and in a mixture-of-experts model those hold most of the parameters. Halo has native grouped LoRA for MoE experts, so the final run adapts every expert projection (<code>gate_up_proj</code>, <code>down_proj</code>) and the attention output (<code>o_proj</code>).</p>
   <p>It used r{{r}}, alpha {{alpha}}, {{epochs}} epochs ({{steps}} steps), learning rate {{lr}} with cosine decay, packed rows of {{max_len}} tokens, gradient accumulation {{grad_acc}} and seed {{seed_train}}. Training took {{train_s}} s on one H200. Accuracy rose to {{acc_final}}: {{seed0}}, {{seed1}} and {{seed2}} on the three seeds.</p>
   <figure class="chart" id="slices"><figcaption><strong>Where the gain is.</strong> Base against fine-tuned, mean of 3 seeds. The thin line spans the lowest and highest seed.</figcaption></figure>
-  <p>The gain is in recall: figures went from {{fig_base}} to {{fig_final}} and article numbers from {{art_base}} to {{art_final}}. Multiple choice was already high and went from {{om_base}} to {{om_final}}.</p>
+  <p>The gain is in recall: figures went from {{fig_base}} to {{fig_final}} and article numbers from {{art_base}} to {{art_final}}. It did not carry over to arithmetic. Calculations went from {{calc_base}} to {{calc_final}}, below the base, and IVA from {{iva_base}} to {{iva_final}}, slightly below it. Multiple choice was already high and went from {{om_base}} to {{om_final}}.</p>
   <figure class="chart" id="uvt"><figcaption><strong>What each model says the UVT was worth.</strong> The three questions that ask for the UVT in pesos for one year, one mark per seed, against the value the DIAN fixed.</figcaption></figure>
   <p>The fine-tuned model gives the right value for {{uvt_y0}} and {{uvt_y2}} on every seed. For {{uvt_y1}} it answers {{uvt_v2}}, which is the {{uvt_y2}} value, so it learned the numbers and attached one to the wrong year. The base gave a figure in {{uvt_base_figs}} of {{uvt_cells}} answers to these three questions; in the others it said it could not confirm the value.</p>
+</section>
+
+<section aria-labelledby="two-title">
+  <h2 id="two-title">Two answers in one</h2>
+  <p>The grader first read only the last <i>Respuesta final</i> line. Reading the answers, we found that the fine-tuned model sometimes opens with a final answer, works the problem, and closes with a different one. In EVAL-171 it opens with {{ex_first}} and ends with the correct {{ex_last}}, and the old rule counted that as right.</p>
+  <p>{{n_contra}} answers of the fine-tuned model do this, {{contra_seed}} on each seed, all of them calculations; the base model has none. An answer that contradicts itself does not help anyone reading a tax rule, so we changed the rule after seeing the results: if the final lines disagree about the answer, it counts as wrong. The rule applies to every model, and <code>colombia_tax/eval/recalificar.py</code> regraded the saved answers without generating anything new.</p>
+  <p>Under the old rule the fine-tuned model scored {{acc_old}} ({{old_seeds}}); under the new one it scores {{acc_final}}. The base stayed at {{acc_base}}. Every number on this page uses the new rule, and the explorer marks the answers it affects with ⚠.</p>
 </section>
 
 <section aria-labelledby="lim-title">
@@ -78,7 +85,8 @@
     <li><strong>Two changes at once.</strong> The final run adds expert LoRA and also keeps attention LoRA on <code>o_proj</code> only, so the gain can't be credited to the experts alone. We did not run expert LoRA together with full attention LoRA.</li>
     <li><strong>The fold isn't bit-identical.</strong> The eval adds the adapter to the base in memory. {{t_diff}} of {{t_total}} tensors differ from the checkpoint Halo merged at save time (largest difference {{t_max}}), {{t_out}} of them outside the LoRA modules, and we did not find the cause. Through that checkpoint the same adapter scores {{acc_merged}} instead of {{acc_final}}.</li>
     <li><strong>Direct answers only.</strong> Both models answer without thinking, and the grader checks the last line, not the quality of the explanation.</li>
-    <li><strong>Not every question improved.</strong> {{n_worse}} questions got worse, and multiple choice did not improve.</li>
+    <li><strong>The rule changed after looking.</strong> We made the grader stricter after reading the answers. It is the same rule for every model, and the score under the old rule is above.</li>
+    <li><strong>Not every question improved.</strong> {{n_worse}} questions got worse, calculations and IVA fell below the base, and multiple choice did not improve.</li>
     <li><strong>Narrow scope.</strong> Four topics of the Estatuto Tributario, with the text consulted in December 2026. We ran no general benchmark, so we don't know what the model lost elsewhere.</li>
   </ul>
 </section>

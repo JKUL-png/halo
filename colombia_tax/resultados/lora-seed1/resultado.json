@@ -1,17 +1,17 @@
 {
  "metric": "exactitud en 150 preguntas de impuestos de Colombia",
- "accuracy": 0.34,
+ "accuracy": 0.3333,
  "n": 150,
  "por_tipo": {
   "cifra": 0.1642,
   "opcion_multiple": 0.825,
   "articulo": 0.125,
-  "calculo": 0.1852
+  "calculo": 0.1481
  },
  "por_tema": {
   "iva": 0.3958,
   "retencion": 0.2619,
-  "renta_pn": 0.3721,
+  "renta_pn": 0.3488,
   "uvt": 0.2941
  },
  "con_linea_final": 0.9467,
@@ -25,5 +25,9 @@
   "max_new_tokens": 1024,
   "reasoning_effort": "none"
  },
- "segundos": 1511
+ "segundos": 1511,
+ "accuracy_regla_anterior": 0.34,
+ "aciertos": 50,
+ "contradictorias": 1,
+ "regla": "estricta: líneas finales contradictorias cuentan como incorrectas (evaluar.py)"
 }

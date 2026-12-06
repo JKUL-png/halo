@@ -265,15 +265,21 @@
         r.forEach((x, i) => c.tally.append(h("span", i === seed ? "on" : "", x.ok ? OK : NO)));
         c.tally.setAttribute("aria-label", `Correct on ${r.filter((x) => x.ok).length} of ${r.length} seeds`);
         c.tally.title = c.tally.getAttribute("aria-label");
-        c.verdict.textContent = `Seed ${seed}: ${r[seed].ok ? OK + " correct" : NO + " wrong"}`;
+        c.verdict.textContent = `Seed ${seed}: ${r[seed].ok ? OK + " correct" : NO + " wrong"}`
+          + (r[seed].contra ? ". ⚠ Two different final answers, so it counts as wrong." : "");
       });
       start();
     }
 
+    // a link can open one question and seed: #q=EVAL-171&s=2
+    const link = new URLSearchParams(location.hash.slice(1));
+    if (byId[link.get("q")]) cur = link.get("q");
+    if (D.seeds.includes(Number(link.get("s")))) seed = Number(link.get("s"));
     tTopic.mark("all");
     tType.mark("all");
-    tSeed.mark("0");
+    tSeed.mark(String(seed));
     refill();
+    if (link.get("q")) $("explorer").scrollIntoView();
   })();
 
   /* ---------- 2. Accuracy of the four runs ---------- */

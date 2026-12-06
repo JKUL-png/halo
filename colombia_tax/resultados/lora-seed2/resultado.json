@@ -25,5 +25,9 @@
   "max_new_tokens": 1024,
   "reasoning_effort": "none"
  },
- "segundos": 1842
+ "segundos": 1842,
+ "accuracy_regla_anterior": 0.3333,
+ "aciertos": 50,
+ "contradictorias": 0,
+ "regla": "estricta: líneas finales contradictorias cuentan como incorrectas (evaluar.py)"
 }

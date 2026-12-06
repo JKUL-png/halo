@@ -29,6 +29,9 @@ Cada pregunta pide terminar con "Respuesta final: ...". Se califica:
   - articulo: el número de artículo exacto (437-1 no vale por 437-12).
 Si el modelo no escribe la línea "Respuesta final", se usan la primera y la última línea de su respuesta
 (la misma regla para los dos modelos).
+Regla estricta (desde el 2026-12-06, igual para todos los modelos): si la respuesta trae varias líneas
+"Respuesta final" que se contradicen (calificada sola, una daría correcta y otra incorrecta), cuenta como
+incorrecta. Antes se calificaba solo la última línea; recalificar.py aplica la regla a las respuestas guardadas.
 Escribe respuestas.jsonl (texto completo y nota de cada pregunta) y resultado.json (exactitud total,
 por tipo y por tema).
 """
@@ -71,6 +74,13 @@ def tiene_linea_final(texto):
     return any(re.search(r"respuesta\s+final", _norm(l)) for l in (texto or "").splitlines())
 
 
+def lineas_finales(texto):
+    """Lo que sigue a "Respuesta final" en cada línea que la trae, en orden."""
+    lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
+    return [re.split(r"(?i)respuesta\s+final\s*:?", l.replace("*", ""), maxsplit=1)[-1]
+            for l in lineas if re.search(r"respuesta\s+final", _norm(l))]
+
+
 def lineas_a_calificar(texto):
     lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
     finales = [l for l in lineas if re.search(r"respuesta\s+final", _norm(l))]
@@ -101,8 +111,29 @@ def numeros(texto):
     return out
 
 
+def veredicto_linea(q, contenido):
+    """La nota de una sola línea final; None si no trae letra, cifra o número de artículo."""
+    if q["tipo"] == "opcion_multiple":
+        trae = re.search(r"(?<![A-Za-z])[ABCD](?![A-Za-z])", contenido)
+    elif q["tipo"] in ("cifra", "calculo"):
+        trae = numeros(contenido)
+    else:
+        trae = re.search(r"\d", contenido)
+    return _calificar(q, [contenido], contenido) if trae else None
+
+
+def contradictoria(q, texto):
+    """Dos o más líneas finales en las que, calificada sola, una daría correcta y otra incorrecta."""
+    return len({veredicto_linea(q, c) for c in lineas_finales(texto)} - {None}) > 1
+
+
 def calificar(q, texto):
-    cand = lineas_a_calificar(texto)
+    if contradictoria(q, texto):
+        return False
+    return _calificar(q, lineas_a_calificar(texto), texto)
+
+
+def _calificar(q, cand, texto):
     junto = " ".join(cand)
     tipo = q["tipo"]
     if tipo == "opcion_multiple":
@@ -200,6 +231,8 @@ def generar(args, model, tok, preguntas, seed, out, cual):
     resultado = {
         "metric": "exactitud en 150 preguntas de impuestos de Colombia",
         "accuracy": round(sum(r["correcta"] for r in filas) / len(filas), 4),
+        "aciertos": sum(r["correcta"] for r in filas),
+        "contradictorias": sum(contradictoria(q, r["respuesta"]) for q, r in zip(preguntas, filas)),
         "n": len(filas), "por_tipo": por("tipo"), "por_tema": por("tema"),
         "con_linea_final": round(sum(r["linea_final"] for r in filas) / len(filas), 4),
         "model": args.model, "revision": args.revision,
@@ -264,7 +297,8 @@ def main():
         torch.cuda.empty_cache()
     if directa:
         return
-    media = lambda cual: round(sum(r["accuracy"] for r in resultados[cual]) / len(resultados[cual]), 4)  # noqa: E731
+    # media exacta (aciertos / respuestas), no la de las precisiones ya redondeadas
+    media = lambda cual: round(sum(r["aciertos"] for r in resultados[cual]) / sum(r["n"] for r in resultados[cual]), 4)  # noqa: E731
     resumen = {"metric": "accuracy on 150 Colombian tax questions", "seeds": lista,
                "por_semilla": {c: [r["accuracy"] for r in rs] for c, rs in resultados.items()},
                "minutos": round((time.time() - t_total) / 60, 1)}
