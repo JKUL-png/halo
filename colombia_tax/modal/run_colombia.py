@@ -48,6 +48,8 @@ image = (
     .add_local_file(CT / "hf" / "tarjeta_dataset.txt", "/workspace/colombia_tax/hf/tarjeta_dataset.txt")
     .add_local_file(CT / "hf" / "tarjeta_modelo.txt", "/workspace/colombia_tax/hf/tarjeta_modelo.txt")
     .add_local_file(CT / "eval" / "preguntas_eval.jsonl", "/workspace/colombia_tax/eval/preguntas_eval.jsonl")
+    .add_local_dir(CT / "hf" / "space", "/workspace/colombia_tax/hf/space")
+    .add_local_file(CT / "hf" / "tarjeta_space.txt", "/workspace/colombia_tax/hf/tarjeta_space.txt")
 )
 for _nombre in CORRIDAS.values():
     image = image.add_local_file(CT / "modal" / _nombre, f"/workspace/{EJEMPLOS}/{_nombre}")
@@ -216,6 +218,35 @@ def subir_hf(confirmo: bool = False, publico: bool = False) -> None:
     if not confirmo:
         raise SystemExit("no se sube nada sin --confirmo (y el OK del usuario)")
     print(subir_hf_remoto.remote(publico))
+
+
+REPO_SPACE = "JKU7/colombia-tax-halo-writeup"
+
+
+@app.function(image=image, secrets=[hf_secret], cpu=1, timeout=15 * 60)
+def subir_space_remoto(publico: bool) -> dict:
+    """Sube el write-up (index.html + README.md) a un Space estático. Privado salvo con publico=True."""
+    from huggingface_hub import HfApi
+
+    import shutil
+    import tempfile
+
+    api = HfApi()
+    api.create_repo(REPO_SPACE, repo_type="space", space_sdk="static", private=not publico, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copyfile("/workspace/colombia_tax/hf/space/index.html", Path(tmp, "index.html"))
+        shutil.copyfile("/workspace/colombia_tax/hf/tarjeta_space.txt", Path(tmp, "README.md"))
+        c = api.upload_folder(repo_id=REPO_SPACE, repo_type="space", folder_path=tmp,
+                              commit_message="Write-up for the White Circle Halo Competition")
+    return {"repo": REPO_SPACE, "revision": c.oid, "privado": api.repo_info(REPO_SPACE, repo_type="space").private}
+
+
+@app.local_entrypoint()
+def subir_space(confirmo: bool = False, publico: bool = False) -> None:
+    """Solo con el OK del usuario: --confirmo (privado) o --confirmo --publico."""
+    if not confirmo:
+        raise SystemExit("no se sube nada sin --confirmo (y el OK del usuario)")
+    print(subir_space_remoto.remote(publico))
 
 
 @app.local_entrypoint()

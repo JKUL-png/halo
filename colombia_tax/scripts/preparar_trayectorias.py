@@ -4,13 +4,14 @@ Uso:  python colombia_tax/scripts/preparar_trayectorias.py --origen <carpeta de 
 
 - Copia cada sesión (*.jsonl) y las carpetas de cada sesión (subagentes, resultados de herramientas). No copia memory/.
 - Reemplaza patrones de claves conocidos por [REDACTADO:<tipo>] y cuenta cuántos hubo (nunca imprime el valor).
-- Reemplaza el correo, el usuario de Windows y las rutas personales por marcadores genéricos.
-- Deja <salida>/trajectories.tar.gz y <salida>/informe.json. Después hay que pasar trufflehog sobre la copia limpia.
+- Reemplaza los correos por jkul@redacted y el usuario de Windows, los nombres y las rutas por JKUL (C:/Users/JKUL/...).
+- Deja <salida>/trajectories.tar.gz y <salida>/informe.json. Con --trufflehog <exe> pasa trufflehog sobre la copia limpia, borra lo que encuentre y vuelve a escanear (debe dar 0).
 """
 import argparse
 import json
 import re
 import shutil
+import subprocess
 import tarfile
 from pathlib import Path
 
@@ -29,16 +30,23 @@ SECRETOS = {
 }
 
 
-def personales(usuario: str, correos: list[str]) -> list[tuple[str, str]]:
-    pares = []
+ALIAS, CORREO_ALIAS = "JKUL", "jkul@redacted"
+
+
+def personales(usuario: str, correos: list[str], nombres: list[str]) -> list[tuple[str, str]]:
+    """Todo lo personal pasa a un solo alias: correos -> jkul@redacted; usuario, nombres y rutas -> JKUL."""
+    pares = [(r"[\w.+*${}-]*@users\.noreply\.github\.com", CORREO_ALIAS)]
     for correo in correos:
-        pares.append((re.escape(correo), "[correo]"))
-        pares.append((re.escape(correo.split("@")[0]), "[usuario]"))
+        pares.append((re.escape(correo), CORREO_ALIAS))
+    for correo in correos:
+        pares.append((rf"(?i)\b{re.escape(correo.split('@')[0])}\b", ALIAS))
+    # La ruta conserva su separador: \\ (JSON), \ (texto) o /.
     for sep in (r"\\\\", r"\\", "/"):
-        pares.append((rf"(?i)C:{sep}Users{sep}{re.escape(usuario)}", "~"))
-    pares.append((rf"(?i)/c/Users/{re.escape(usuario)}", "~"))
-    pares.append((rf"(?i)C--Users-{re.escape(usuario)}", "C--Users-usuario"))
-    pares.append((rf"(?i)\b{re.escape(usuario)}\b", "usuario"))
+        pares.append((rf"(?i)C:{sep}Users{sep}{re.escape(usuario)}\b", f"C:{sep}Users{sep}{ALIAS}"))
+    pares.append((rf"(?i)/c/Users/{re.escape(usuario)}\b", f"/c/Users/{ALIAS}"))
+    pares.append((rf"(?i)C--Users-{re.escape(usuario)}\b", f"C--Users-{ALIAS}"))
+    for n in [usuario, *nombres]:
+        pares.append((rf"(?i)\b{re.escape(n)}\b", ALIAS))
     return pares
 
 
@@ -52,12 +60,35 @@ def limpiar(texto: str, pares, cuenta: dict) -> str:
     return texto
 
 
+def escanear(exe: str, carpeta: Path) -> list[dict]:
+    """Corre trufflehog sobre la carpeta y devuelve sus hallazgos (sin imprimir los valores)."""
+    r = subprocess.run([exe, "filesystem", str(carpeta), "--json", "--no-update", "--no-verification"],
+                       capture_output=True, text=True, encoding="utf-8", check=True)
+    return [json.loads(l) for l in r.stdout.splitlines() if l.strip().startswith("{")]
+
+
+def borrar_hallazgos(hallazgos: list[dict], cuenta: dict) -> None:
+    """Reemplaza en su archivo cada valor que encontró trufflehog por [REDACTADO:trufflehog-<detector>]."""
+    for h in hallazgos:
+        raw = h.get("Raw") or ""
+        f = Path(h["SourceMetadata"]["Data"]["Filesystem"]["file"])
+        if len(raw) < 8 or not f.is_file():
+            continue
+        texto = f.read_text(encoding="utf-8")
+        n = texto.count(raw)
+        if n:
+            f.write_text(texto.replace(raw, f"[REDACTADO:trufflehog-{h['DetectorName']}]"), encoding="utf-8", newline="")
+            cuenta["trufflehog"] = cuenta.get("trufflehog", 0) + n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--origen", required=True)
     ap.add_argument("--salida", required=True)
     ap.add_argument("--usuario", required=True, help="usuario de Windows a borrar de las rutas")
     ap.add_argument("--correo", action="append", default=[])
+    ap.add_argument("--nombre", action="append", default=[], help="otros nombres a reemplazar por JKUL")
+    ap.add_argument("--trufflehog", default="", help="ruta del ejecutable de trufflehog para la segunda revisión")
     args = ap.parse_args()
 
     origen, salida = Path(args.origen), Path(args.salida)
@@ -65,7 +96,7 @@ def main():
     if limpio.exists():
         shutil.rmtree(limpio)
     limpio.mkdir(parents=True)
-    pares = personales(args.usuario, args.correo)
+    pares = personales(args.usuario, args.correo, args.nombre)
     cuenta, archivos = {}, 0
     for f in sorted(origen.rglob("*")):
         rel = f.relative_to(origen)
@@ -80,10 +111,27 @@ def main():
             continue
         destino.write_text(limpiar(texto, pares, cuenta), encoding="utf-8", newline="")
         archivos += 1
+    informe_th = None
+    if args.trufflehog:
+        # Borrar un valor cambia el texto vecino y trufflehog puede ver otro; se repite hasta que no quede nada.
+        pasadas, detectores = [], set()
+        for _ in range(5):
+            hallazgos = escanear(args.trufflehog, limpio)
+            pasadas.append(len(hallazgos))
+            if not hallazgos:
+                break
+            detectores |= {h["DetectorName"] for h in hallazgos}
+            borrar_hallazgos(hallazgos, cuenta)
+        r = subprocess.run([args.trufflehog, "--version"], capture_output=True, text=True)
+        informe_th = {"version": (r.stdout + r.stderr).strip(), "hallazgos_por_pasada": pasadas,
+                      "detectores": sorted(detectores)}
+        if pasadas[-1]:
+            raise SystemExit(f"trufflehog todavía encuentra {pasadas[-1]} hallazgos; no se comprime")
     tgz = salida / "trajectories.tar.gz"
     with tarfile.open(tgz, "w:gz") as t:
         t.add(limpio, arcname="trajectories")
-    informe = {"archivos": archivos, "reemplazos": cuenta, "tar_gz_mb": round(tgz.stat().st_size / 2**20, 2)}
+    informe = {"archivos": archivos, "reemplazos": cuenta, "trufflehog": informe_th,
+               "tar_gz_mb": round(tgz.stat().st_size / 2**20, 2)}
     (salida / "informe.json").write_text(json.dumps(informe, indent=2), encoding="utf-8")
     print(json.dumps(informe))
 
