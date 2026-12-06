@@ -1,0 +1,20 @@
+{
+  "r16": {
+    "log": "colombia_tax/modal/log_train.txt",
+    "train_runtime_s": 277.7,
+    "steps": 42,
+    "train_loss": 1.321
+  },
+  "r64": {
+    "log": "colombia_tax/modal/log_train_r64.txt",
+    "train_runtime_s": 369.9,
+    "steps": 56,
+    "train_loss": 1.142
+  },
+  "experts": {
+    "log": "colombia_tax/modal/log_train_expertos.txt",
+    "train_runtime_s": 745.5,
+    "steps": 56,
+    "train_loss": 1.044
+  }
+}

@@ -225,7 +225,7 @@ REPO_SPACE = "JKU7/colombia-tax-halo-writeup"
 
 @app.function(image=image, secrets=[hf_secret], cpu=1, timeout=15 * 60)
 def subir_space_remoto(publico: bool) -> dict:
-    """Sube el write-up (index.html + README.md) a un Space estático. Privado salvo con publico=True."""
+    """Sube el write-up (página generada por build_data.py + README.md) a un Space estático. Privado salvo con publico=True."""
     from huggingface_hub import HfApi
 
     import shutil
@@ -234,7 +234,8 @@ def subir_space_remoto(publico: bool) -> dict:
     api = HfApi()
     api.create_repo(REPO_SPACE, repo_type="space", space_sdk="static", private=not publico, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        shutil.copyfile("/workspace/colombia_tax/hf/space/index.html", Path(tmp, "index.html"))
+        for f in ("index.html", "style.css", "app.js", "data.js"):  # build_data.py y la plantilla no se publican en el Space
+            shutil.copyfile(f"/workspace/colombia_tax/hf/space/{f}", Path(tmp, f))
         shutil.copyfile("/workspace/colombia_tax/hf/tarjeta_space.txt", Path(tmp, "README.md"))
         c = api.upload_folder(repo_id=REPO_SPACE, repo_type="space", folder_path=tmp,
                               commit_message="Write-up for the White Circle Halo Competition")

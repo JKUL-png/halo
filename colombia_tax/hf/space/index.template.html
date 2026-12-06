@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teaching Inkling-2-Mini Colombian tax rules in Spanish</title>
+<meta name="description" content="Expert LoRA SFT with Halo on one H200 raised Inkling-2-Mini from {{acc_base}} to {{acc_final}} on {{n_q}} Colombian tax questions. White Circle Halo Competition.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<header class="masthead">
+  <p class="kicker">Fine-tuning notebook</p>
+  <h1>Teaching a small MoE the Colombian tax code</h1>
+  <p class="deck">Inkling-2-Mini is weaker outside English. We fine-tuned it on {{n_rows}} Spanish answers built from the Estatuto Tributario, with Halo on one H200, and graded every answer with a script.</p>
+  <p class="byline"><strong>JKUL</strong> · December 2026 · White Circle Halo Competition, track <code>ft-inkling</code><br>
+  Team lead: @JKUL-png · <a href="https://huggingface.co/{{adapter}}">Adapter</a> · <a href="https://huggingface.co/datasets/{{dataset}}">Dataset</a> · <a href="https://github.com/JKUL-png/halo">Code</a></p>
+</header>
+
+<section class="tldr" aria-labelledby="tldr-title">
+  <h2 id="tldr-title">TL;DR</h2>
+  <p>LoRA on the model's experts raised accuracy on {{n_q}} checkable tax questions from {{acc_base}} to {{acc_final}}, the mean of three eval seeds. LoRA on attention only, the recipe in Halo's example, changed how the model formats its answers but not how often they are right. Most of the gain is recalled figures: UVT values, rates and article numbers. The model also learned one figure wrong, and multiple choice did not improve.</p>
+  <dl class="stats">
+    <div><dt>{{acc_base}} → {{acc_final}}</dt><dd>Accuracy, base → fine-tuned. {{n_q}} questions, 3 eval seeds each.</dd></div>
+    <div><dt>{{uvt_base}} → {{uvt_final}}</dt><dd>UVT questions ({{n_uvt}}): the tax unit's yearly value and conversions.</dd></div>
+    <div><dt>{{art_base}} → {{art_final}}</dt><dd>Questions that ask which article of the code applies ({{n_articulo}}).</dd></div>
+    <div><dt>{{train_s}} s</dt><dd>Training time on one H200: {{steps}} steps, {{epochs}} epochs.</dd></div>
+  </dl>
+  <p class="note">Graded with no API and no judge model: the figure, option letter or article number in the answer's last line, <i>Respuesta final</i>. Eval seeds 0, 1 and 2 for each model.</p>
+</section>
+
+<section aria-labelledby="read-title">
+  <h2 id="read-title">Read the answers</h2>
+  <p>Every answer below is a real output from the eval, in Spanish, exactly as each model wrote it. Pick a question and a seed. The grader reads only the line that starts with <i>Respuesta final</i>.</p>
+
+  <figure class="player" id="explorer" aria-label="Question explorer with real answers from the base and fine-tuned models">
+    <div id="explorer-ui"></div>
+    <noscript><p>The explorer needs JavaScript. Every answer and grade is in <code>colombia_tax/resultados</code> in the repository, one folder per model and seed.</p></noscript>
+  </figure>
+  <p class="note">Over the three seeds, {{n_better}} questions were answered correctly more often after fine-tuning and {{n_worse}} less often. The featured chips are the questions that moved most in each direction, picked by that count; EVAL-171 and EVAL-200 are there as well.</p>
+</section>
+
+<section aria-labelledby="why-title">
+  <h2 id="why-title">Why Colombian tax</h2>
+  <p><a href="https://huggingface.co/thinkingmachines/Inkling-2-Mini">Inkling-2-Mini</a> is a mixture-of-experts model from Thinking Machines, and its known weak spot is languages other than English. We wanted a Spanish task where a wrong answer is plainly wrong.</p>
+  <p>Colombian tax law fits. The questions cover IVA (VAT), <i>retención en la fuente</i> (withholding), personal income tax (<i>renta de personas naturales</i>) and the UVT, the tax value unit that the DIAN resets every year ({{uvt_y0}} to {{uvt_y2}} here). Every answer is a figure, an option letter or an article number, so a short script can grade it and anyone can rerun the eval for free.</p>
+  <p>The model should explain the rule and cite the article of the Estatuto Tributario. It is not professional tax advice, and the page doesn't treat it as such.</p>
+</section>
+
+<section aria-labelledby="clean-title">
+  <h2 id="clean-title">Keeping the eval clean</h2>
+  <p>The eval has {{n_q}} questions: {{n_iva}} on IVA, {{n_retencion}} on retención, {{n_renta_pn}} on renta PN and {{n_uvt}} on UVT. By type, {{n_cifra}} ask for a figure, {{n_opcion_multiple}} are multiple choice, {{n_calculo}} are calculations and {{n_articulo}} ask for the article. A script checked each one: the answer, or the figures it is computed from, appears word for word in the source text, and every figure says which year it belongs to.</p>
+  <p>The training answers were written by {{gen_model}} (served by {{gen_service}}) from the same public texts. Any derived figure, such as UVT to pesos or a percentage, was computed in Python and inserted, so the generator never did arithmetic. <code>verificar_fuga.py</code> then dropped every row that repeated an eval question or came close to it, and we removed {{n_excl}} more by hand that asked the same thing in other words.</p>
+  <p>Both models answer with sampling (temperature {{temp}}, top_p {{top_p}}, up to {{max_new}} new tokens) and without a thinking block. With thinking on, Inkling-2-Mini starts an English chain of thought even at the lowest effort, and in {{smoke_hit}} of {{smoke_n}} smoke-test questions it ran out of tokens before answering.</p>
+</section>
+
+<section aria-labelledby="style-title">
+  <h2 id="style-title">Style isn't knowledge</h2>
+  <p>We first used the recipe from Halo's Inkling-2-Mini example: LoRA on the attention layers only. One run used r{{r16_r}} for {{r16_ep}} epochs. The other used r{{r64_r}} for {{r64_ep}} epochs, with the <i>Respuesta final</i> line added to the training answers.</p>
+  <p>Neither moved the score: {{acc_r16}} and {{acc_r64}}, against {{acc_base}} for the base. The format did move. The r64 run ended {{line_r64}} of its answers with the final line, against {{line_base}} for the base. It learned how to answer, not what the answer is.</p>
+  <figure class="chart" id="runs"><figcaption><strong>Accuracy of the four models.</strong> The large mark is the mean of 3 eval seeds; the small marks are the seeds. Tap a mark.</figcaption></figure>
+</section>
+
+<section aria-labelledby="experts-title">
+  <h2 id="experts-title">Train the experts</h2>
+  <p>Attention LoRA leaves the expert MLPs untouched, and in a mixture-of-experts model those hold most of the parameters. Halo has native grouped LoRA for MoE experts, so the final run adapts every expert projection (<code>gate_up_proj</code>, <code>down_proj</code>) and the attention output (<code>o_proj</code>).</p>
+  <p>It used r{{r}}, alpha {{alpha}}, {{epochs}} epochs ({{steps}} steps), learning rate {{lr}} with cosine decay, packed rows of {{max_len}} tokens, gradient accumulation {{grad_acc}} and seed {{seed_train}}. Training took {{train_s}} s on one H200. Accuracy rose to {{acc_final}}: {{seed0}}, {{seed1}} and {{seed2}} on the three seeds.</p>
+  <figure class="chart" id="slices"><figcaption><strong>Where the gain is.</strong> Base against fine-tuned, mean of 3 seeds. The thin line spans the lowest and highest seed.</figcaption></figure>
+  <p>The gain is in recall: figures went from {{fig_base}} to {{fig_final}} and article numbers from {{art_base}} to {{art_final}}. Multiple choice was already high and went from {{om_base}} to {{om_final}}.</p>
+  <figure class="chart" id="uvt"><figcaption><strong>What each model says the UVT was worth.</strong> The three questions that ask for the UVT in pesos for one year, one mark per seed, against the value the DIAN fixed.</figcaption></figure>
+  <p>The fine-tuned model gives the right value for {{uvt_y0}} and {{uvt_y2}} on every seed. For {{uvt_y1}} it answers {{uvt_v2}}, which is the {{uvt_y2}} value, so it learned the numbers and attached one to the wrong year. The base gave a figure in {{uvt_base_figs}} of {{uvt_cells}} answers to these three questions; in the others it said it could not confirm the value.</p>
+</section>
+
+<section aria-labelledby="lim-title">
+  <h2 id="lim-title">Limits</h2>
+  <ul>
+    <li><strong>Two changes at once.</strong> The final run adds expert LoRA and also keeps attention LoRA on <code>o_proj</code> only, so the gain can't be credited to the experts alone. We did not run expert LoRA together with full attention LoRA.</li>
+    <li><strong>The fold isn't bit-identical.</strong> The eval adds the adapter to the base in memory. {{t_diff}} of {{t_total}} tensors differ from the checkpoint Halo merged at save time (largest difference {{t_max}}), {{t_out}} of them outside the LoRA modules, and we did not find the cause. Through that checkpoint the same adapter scores {{acc_merged}} instead of {{acc_final}}.</li>
+    <li><strong>Direct answers only.</strong> Both models answer without thinking, and the grader checks the last line, not the quality of the explanation.</li>
+    <li><strong>Not every question improved.</strong> {{n_worse}} questions got worse, and multiple choice did not improve.</li>
+    <li><strong>Narrow scope.</strong> Four topics of the Estatuto Tributario, with the text consulted in December 2026. We ran no general benchmark, so we don't know what the model lost elsewhere.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="repro-title">
+  <h2 id="repro-title">Reproduce it</h2>
+  <p>Run these from the root of <a href="https://github.com/JKUL-png/halo">JKUL-png/halo</a> inside the public image <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code> on one H200. No tokens or paid APIs are needed.</p>
+  <p class="cmd-label">Score the base model and the adapter, seeds 0, 1 and 2</p>
+  <pre class="cmd"><code>{{eval_command}}</code></pre>
+  <p class="cmd-label">Train the adapter again</p>
+  <pre class="cmd"><code>{{train_command}}</code></pre>
+  <p class="cmd-label">Rebuild the training data from the public sources</p>
+  <pre class="cmd"><code>{{rebuild}}</code></pre>
+  <p class="note">Each model and seed takes about {{min_seed}} minutes, with a peak of {{gpu_peak}} GiB of GPU memory. <code>SEED</code> or <code>SEEDS</code> in the environment pick other seeds. Without <code>--expert_adapter</code> the command scores only the base model.</p>
+  <p>PEFT can't load Halo's grouped expert adapters, and Halo's streaming merge refuses Inkling-2-Mini's packed expert tensors. So the eval loads the base with Halo's loader and adds the adapter's deltas in memory, with the arithmetic of Halo's <code>merge_expert_lora_on_save</code> (<code>colombia_tax/eval/fusionar_expertos.py</code>). Only the adapter is downloaded on top of the base.</p>
+
+  <div class="runs-table">
+    <table>
+      <caption>Every run, accuracy per eval seed. Values as in <code>competition/submission.yaml</code>.</caption>
+      <thead><tr><th scope="col">Model</th><th scope="col">Training</th><th scope="col">Seed 0</th><th scope="col">Seed 1</th><th scope="col">Seed 2</th><th scope="col">Mean</th><th scope="col">Final line</th></tr></thead>
+      <tbody>
+{{runs_rows}}
+      </tbody>
+    </table>
+  </div>
+  <details class="data"><summary>Topic and type, mean of 3 seeds</summary>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Slice (questions)</th><th scope="col">Base</th><th scope="col">Fine-tuned</th></tr></thead>
+      <tbody>
+{{slice_rows}}
+      </tbody>
+    </table></div>
+  </details>
+  <p class="note">The adapter is pinned at revision <code>{{adapter_rev}}</code>. Per-seed answers and grades for every model are in <code>colombia_tax/resultados</code>.</p>
+</section>
+
+<section aria-labelledby="plat-title">
+  <h2 id="plat-title">Platforms used</h2>
+  <ul>
+    <li><strong>Modal</strong> ran every GPU job of the project, each on one H200 container with the public Halo image and a Modal Volume for the model cache and checkpoints. That covered the smoke tests, the base-model eval, three LoRA trainings, the 3-seed evals and the checks of the in-memory fold. Inkling-2-Mini needs one large GPU, and the Halo image runs there unchanged. About {{usd}} USD of competition credits in total (<code>colombia_tax/modal/run_colombia.py</code>).</li>
+    <li><strong>Hugging Face</strong> hosts the adapter, the dataset and this page.</li>
+    <li><strong>{{gen_service}}</strong> served {{gen_model}}, which wrote the training answers.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="third-title">
+  <h2 id="third-title">Third-party materials</h2>
+  <div class="table-wrap"><table class="plain">
+    <thead><tr><th scope="col">What</th><th scope="col">Version</th><th scope="col">Use</th></tr></thead>
+    <tbody>
+      <tr><td>thinkingmachines/Inkling-2-Mini (Apache-2.0)</td><td><code>{{model_rev}}</code></td><td>base model</td></tr>
+      <tr><td>Halo / whitehalo</td><td>1.3.0, image hopper-1.3.0</td><td>training, loader, fold arithmetic</td></tr>
+      <tr><td>Estatuto Tributario, Secretaría del Senado</td><td>text consulted December 2026</td><td>source for the data and the eval</td></tr>
+      <tr><td>DIAN UVT resolutions</td><td>{{resolutions}}</td><td>UVT values {{uvt_y0}} to {{uvt_y2}}</td></tr>
+      <tr><td>{{gen_model}} (MIT), served by {{gen_service}}</td><td>December 2026</td><td>wrote the training answers</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="cite-title">
+  <h2 id="cite-title">Cite</h2>
+  <p><a href="https://huggingface.co/{{adapter}}">Adapter</a> · <a href="https://huggingface.co/datasets/{{dataset}}">Dataset ({{n_rows}} rows, Apache-2.0)</a> · <a href="https://github.com/JKUL-png/halo">Code, configs and results</a></p>
+  <div class="cite">
+    <button type="button" id="copy">Copy citation</button>
+    <pre id="bibtex">@misc{jkul2026colombiatax,
+  title  = {Teaching Inkling-2-Mini Colombian Tax Rules in Spanish
+            with Expert LoRA},
+  author = {JKUL},
+  year   = {2026},
+  note   = {White Circle Halo Competition, track ft-inkling},
+  url    = {https://huggingface.co/spaces/JKU7/colombia-tax-halo-writeup}
+}</pre>
+  </div>
+  <p class="note">AI use: the code, evaluation, infrastructure and this page were written with Claude Code; the training answers were generated with OpenCode running {{gen_model}}. Agents as listed in the manifest: {{agents}}. JKUL reviewed the results and takes responsibility for the content.</p>
+</section>
+</main>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
