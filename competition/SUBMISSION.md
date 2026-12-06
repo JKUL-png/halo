@@ -9,34 +9,45 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: thinkingmachines/Inkling-2-Mini
 - Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
 - Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: none yet
+- Best-use tracks: modal
 - Team lead: @JKUL-png
 - Branch of the public fork that holds the final code: work
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+LoRA SFT of Inkling-2-Mini with Halo so it explains Colombian tax rules (IVA, retención en la fuente, renta de personas naturales, UVT 2024-2026) in Spanish and cites the Estatuto Tributario article. The 618 training rows come from `colombia_tax/gen`, which builds them from the public ET text and the DIAN UVT resolutions and computes every derived figure in code; rows that duplicate or nearly duplicate the 150 eval questions are removed. The final model trains Halo's native grouped LoRA on the MoE experts (`gate_up_proj`, `down_proj`) plus `o_proj`, r16, 4 epochs (`colombia_tax/modal/inkling2-mini-colombia-expertos.yaml`). Attention-only LoRA (r16 for 3 epochs, r64 for 4) did not move the score; expert LoRA did, mostly on UVT figures, calculations and article numbers.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Accuracy on 150 Colombian tax questions (fraction correct): **0.3267 → 0.4311**, mean of 3 eval seeds, one H200,
+thinkingmachines/Inkling-2-Mini at revision fcd43a42, training seed 42, sampled decoding (temperature 0.7, top_p 0.95,
+1,024 new tokens), answers without a thinking block.
+
+- Final model, seeds 0 / 1 / 2: 0.3333 → 0.4067, 0.3133 → 0.4267, 0.3333 → 0.46
+- Run 0, attention LoRA r16, 3 epochs: 0.3267 → 0.3378
+- Run 1, attention LoRA r64, 4 epochs, final-answer line in the data: 0.3267 → 0.3156 (worse)
+- Final model by topic: IVA 0.3472 → 0.3681, retención 0.246 → 0.3492, renta PN 0.4031 → 0.5271, UVT 0.2745 → 0.5686
+- Final model by type: figure 0.1144 → 0.2587, calculation 0.2593 → 0.3457, multiple choice 0.8333 → 0.825 (worse), article 0.0625 → 0.3125
+- Answers with the final answer line: 0.9556 → 1.0
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python colombia_tax/eval/evaluar.py --expert_adapter JKU7/Inkling-2-Mini-colombia-tax-expert-lora --seed 0 --output_dir /tmp/ct_eval/expertos-seed0
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Without `--expert_adapter` the same command scores the base model. Training:
+`halo launch sft colombia_tax/modal/inkling2-mini-colombia-expertos.yaml -n 1 --report_to=none --output_dir=/tmp/ct_run/expertos`.
+
+One H200 (peak 56.9 GiB of GPU memory). About 14 minutes per seed from a cold start: 12.4 minutes to load the base, apply the adapter and answer the 150 questions, plus the 19 GB base download.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+Nothing beyond Halo and the base model. Third-party materials: the Estatuto Tributario text (Secretaría del Senado) and the DIAN UVT resolutions; training text written by deepseek-v4.1-flash-fast (MIT) on Refuseless.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+The final run changes two things against the attention-only runs (expert LoRA added, attention LoRA on `o_proj` only), so the gain is not the experts' alone. Multiple choice did not improve. PEFT cannot load the expert adapter; the eval command adds its deltas to the base in memory with Halo's fold arithmetic. Answers are measured without a thinking block. Only the topics above; not professional tax advice. No general regression benchmark was run.
 
 ## Acknowledgment
 

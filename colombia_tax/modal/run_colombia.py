@@ -44,6 +44,9 @@ image = (
     )
     .add_local_file(CT / "sft" / "train.jsonl", "/workspace/colombia_tax/sft/train.jsonl")
     .add_local_file(CT / "eval" / "evaluar.py", "/workspace/colombia_tax/eval/evaluar.py")
+    .add_local_file(CT / "eval" / "fusionar_expertos.py", "/workspace/colombia_tax/eval/fusionar_expertos.py")
+    .add_local_file(CT / "hf" / "tarjeta_dataset.txt", "/workspace/colombia_tax/hf/tarjeta_dataset.txt")
+    .add_local_file(CT / "hf" / "tarjeta_modelo.txt", "/workspace/colombia_tax/hf/tarjeta_modelo.txt")
     .add_local_file(CT / "eval" / "preguntas_eval.jsonl", "/workspace/colombia_tax/eval/preguntas_eval.jsonl")
 )
 for _nombre in CORRIDAS.values():
@@ -92,6 +95,98 @@ def evaluar_remoto(tag: str, adapter: str, weights: str, seed: int, limit: int) 
     subprocess.run(cmd, check=True)
     volume.commit()
     return json.loads(Path(out, "resultado.json").read_text(encoding="utf-8"))
+
+
+@app.function(image=image, gpu="H200", memory=160 * 1024, volumes={VOLUMEN: volume}, timeout=90 * 60)
+def probar_fusion(adapter: str, referencia: str, seed: int, limit: int) -> dict:
+    """1) Verifica el pliegue en memoria (fusionar_expertos.py) contra el checkpoint que el entrenamiento guardó
+    fusionado. 2) Corre el eval_command de los jueces con --expert_adapter desde cero: sin token (no se monta el
+    secreto) y con la base descargada a /tmp. Mide tiempo, disco y GPU."""
+    import json
+    import os
+    import subprocess
+    import time
+
+    env = dict(os.environ, HF_HOME="/tmp/hf", HF_DATASETS_CACHE="/tmp/hf/datasets", TMPDIR="/tmp")
+    env.pop("HF_TOKEN", None)
+    t0 = time.time()
+    ver = subprocess.run(["python", "colombia_tax/eval/fusionar_expertos.py", "--adapter", adapter,
+                          "--verificar_contra", referencia], cwd="/workspace", env=env, capture_output=True, text=True)
+    print(ver.stdout[-3000:], ver.stderr[-3000:], flush=True)
+    ver.check_returncode()
+    verificacion = json.loads(next(l for l in ver.stdout.splitlines() if l.startswith("VERIFICACION "))[13:])
+    t_ver = time.time() - t0
+
+    out = f"{VOLUMEN}/eval/expertos-fusion-seed{seed}"
+    cmd = ["python", "colombia_tax/eval/evaluar.py", "--expert_adapter", adapter, "--seed", str(seed), "--output_dir", out]
+    if limit:
+        cmd += ["--limit", str(limit)]
+    print("$", " ".join(cmd), flush=True)
+    t0 = time.time()
+    subprocess.run(cmd, check=True, cwd="/workspace", env=env)
+    total = time.time() - t0
+    volume.commit()
+    res = json.loads(Path(out, "resultado.json").read_text(encoding="utf-8"))
+    disco = subprocess.run("du -sh /tmp/hf", shell=True, capture_output=True, text=True).stdout
+    return {"verificacion": verificacion, "verificacion_s": round(t_ver), "eval_total_s": round(total),
+            "resultado": res, "disco_cache_hf": disco}
+
+
+@app.local_entrypoint()
+def fusion(adapter: str = f"{VOLUMEN}/checkpoints/inkling2-mini-colombia-expertos/checkpoint-56/resume_adapter",
+           referencia: str = f"{VOLUMEN}/checkpoints/inkling2-mini-colombia-expertos/checkpoint-56",
+           seed: int = 0, limit: int = 0) -> None:
+    import json
+
+    print(json.dumps(probar_fusion.remote(adapter, referencia, seed, limit), ensure_ascii=False, indent=1))
+
+
+REPO_ADAPTADOR = "JKU7/Inkling-2-Mini-colombia-tax-expert-lora"
+REPO_DATASET = "JKU7/colombia-tax-sft-es"
+ADAPTADOR_FINAL = f"{VOLUMEN}/checkpoints/inkling2-mini-colombia-expertos/checkpoint-56/resume_adapter"
+
+
+@app.function(image=image, volumes={VOLUMEN: volume}, secrets=[hf_secret], cpu=2, timeout=30 * 60)
+def subir_hf_remoto(publico: bool) -> dict:
+    """Sube el dataset (sft/train.jsonl + tarjeta) y el adaptador final sin fusionar (resume_adapter/ + tarjeta).
+    Crea los repos privados salvo con publico=True. Devuelve la revisión (commit) de cada repo, para fijarla."""
+    import shutil
+    import tempfile
+
+    from huggingface_hub import HfApi
+
+    api = HfApi()
+    out = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        ds = Path(tmp, "dataset")
+        (ds / "data").mkdir(parents=True)
+        shutil.copyfile("/workspace/colombia_tax/sft/train.jsonl", ds / "data" / "train.jsonl")
+        shutil.copyfile("/workspace/colombia_tax/hf/tarjeta_dataset.txt", ds / "README.md")
+        api.create_repo(REPO_DATASET, repo_type="dataset", private=not publico, exist_ok=True)
+        c = api.upload_folder(repo_id=REPO_DATASET, repo_type="dataset", folder_path=str(ds),
+                              commit_message="Colombian tax SFT data (618 rows) for the White Circle Halo Competition")
+        out["dataset"] = {"repo": REPO_DATASET, "revision": c.oid}
+
+        ad = Path(tmp, "adaptador")
+        ad.mkdir()
+        for f in ("adapter_config.json", "adapter_model.safetensors"):
+            shutil.copyfile(Path(ADAPTADOR_FINAL, f), ad / f)
+        shutil.copyfile("/workspace/colombia_tax/hf/tarjeta_modelo.txt", ad / "README.md")
+        api.create_repo(REPO_ADAPTADOR, repo_type="model", private=not publico, exist_ok=True)
+        c = api.upload_folder(repo_id=REPO_ADAPTADOR, folder_path=str(ad),
+                              commit_message="Expert LoRA adapter (run 2) for the White Circle Halo Competition")
+        out["adaptador"] = {"repo": REPO_ADAPTADOR, "revision": c.oid}
+    for k in ("dataset", "adaptador"):
+        out[k]["privado"] = api.repo_info(out[k]["repo"], repo_type="dataset" if k == "dataset" else "model").private
+    return out
+
+
+@app.local_entrypoint()
+def subir_hf(confirmo: bool = False, publico: bool = False) -> None:
+    """Solo con el OK del usuario: --confirmo (privado) o --confirmo --publico."""
+    if not confirmo:
+        raise SystemExit("no se sube nada sin --confirmo (y el OK del usuario)")
+    print(subir_hf_remoto.remote(publico))
 
 
 @app.local_entrypoint()

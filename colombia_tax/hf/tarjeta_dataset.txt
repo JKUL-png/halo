@@ -1,0 +1,72 @@
+---
+license: apache-2.0
+language:
+- es
+task_categories:
+- text-generation
+- question-answering
+tags:
+- tax
+- colombia
+- legal
+- sft
+- halo
+- white-circle-halo-competition
+pretty_name: Colombian tax rules (IVA, retención, renta PN, UVT) - SFT, Spanish
+size_categories:
+- n<1K
+configs:
+- config_name: default
+  data_files:
+  - split: train
+    path: data/train.jsonl
+---
+
+# colombia-tax-sft-es
+
+**Made for the White Circle Halo Competition (post-training track `ft-inkling`).**
+
+618 Spanish chat examples that explain Colombian tax rules and cite the article of the Estatuto Tributario (ET)
+they come from. They are the SFT data of
+[JKU7/Inkling-2-Mini-colombia-tax-expert-lora](https://huggingface.co/JKU7/Inkling-2-Mini-colombia-tax-expert-lora),
+a LoRA of `thinkingmachines/Inkling-2-Mini` trained with [Halo](https://github.com/whitecircle/halo).
+
+Scope: IVA, retención en la fuente, renta de personas naturales and the UVT (2024, 2025, 2026). Nothing else
+(no NIIF, no PUC).
+
+## Fields
+
+| field | content |
+|---|---|
+| `id` | `CT-<row>` (row of the generator's output) |
+| `messages` | `[{role: user}, {role: assistant}]`, what Halo reads (`conversation_field: messages`) |
+| `reasoning_effort` | `"none"` on every row (Halo's `reasoning_effort_field`; the answers carry no thinking) |
+| `source_article` | the ET article(s) or DIAN resolution the answer relies on |
+| `source_url` | where that text was read |
+| `year` | the year the figures refer to |
+| `meta` | generator model, provider, date |
+
+299 answers end with a line `Respuesta final: ...`, taken by code from the bold phrase each answer opens with.
+
+## How it was made
+
+- Sources: the public text of the Estatuto Tributario (Secretaría del Senado, without its editorial notes) and the
+  DIAN UVT resolutions 000187/2023, 000193/2024 and 000238/2025 (UVT 47,065 / 49,799 / 52,374 pesos).
+- Writer: `deepseek-v4.1-flash-fast` (MIT license) on Refuseless, which claims no rights over the outputs.
+- Every derived figure (UVT to pesos, percentages, rounding of art. 868) is computed in Python and interpolated
+  into the text, not written by the model. Each answer states the year of its figures, cites its article and ends
+  with "Para su caso concreto, consulte a un contador."
+- Code: `colombia_tax/gen/` (generation and validation) and `colombia_tax/scripts/preparar_sft.py` in the public
+  fork [JKUL-png/halo](https://github.com/JKUL-png/halo). Rebuilding from that code gives this file byte for byte.
+
+## Overlap with the eval
+
+The 150 eval questions (`colombia_tax/eval/preguntas_eval.jsonl` in the fork) are not in this data:
+`colombia_tax/scripts/verificar_fuga.py` drops exact and near duplicates (word Jaccard >= 0.5, trigram Jaccard >=
+0.55, and calculation questions that reuse all the numbers of an eval question), and 22 more rows that ask the same
+thing in other words were removed by hand (`colombia_tax/scripts/excluidos_por_fuga.json`).
+
+## Limits
+
+The answers explain the rule and cite the article; they are not professional tax advice. Figures are those of the
+ET text consulted for 2026 (and the UVT of each year named); later reforms are not covered.

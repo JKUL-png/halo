@@ -3,6 +3,7 @@
 Uso (un solo comando; el mismo para el modelo base y para el nuestro):
   python colombia_tax/eval/evaluar.py --seed 0 --output_dir /tmp/ct_eval/base
   python colombia_tax/eval/evaluar.py --adapter <repo HF o carpeta del adaptador> --seed 0 --output_dir /tmp/ct_eval/lora
+  python colombia_tax/eval/evaluar.py --expert_adapter <repo HF o carpeta> --seed 0 --output_dir /tmp/ct_eval/expertos
   python colombia_tax/eval/evaluar.py --weights <checkpoint fusionado> --seed 0 --output_dir /tmp/ct_eval/expertos
 
 Genera con transformers (model.generate) dentro de la imagen de Halo. Ningún motor de inferencia ha
@@ -11,6 +12,8 @@ LoRA de atención se carga con PEFT sobre el modelo base, por el mismo camino qu
 convert_to_bf16.py --check_inference (load_model: repara los buffers que transformers deja sin inicializar).
 Un LoRA sobre los expertos no se carga con PEFT (Halo los guarda como adaptadores agrupados); su corrida guarda el
 checkpoint ya fusionado (merge_expert_lora_on_save) y se evalúa con --weights, con el tokenizer del modelo base.
+--expert_adapter aplica ese adaptador en memoria dentro del mismo comando (fusionar_expertos.py, con la aritmética del
+pliegue de Halo), sobre el modelo base cargado como siempre: no hace falta descargar nada más que el adaptador.
 Todo es público: modelo base fijado por revisión, adaptador en HF.
 
 El chat se arma con reasoning_effort "none", como el entrenamiento, y la respuesta se abre con
@@ -132,6 +135,8 @@ def main():
     ap.add_argument("--revision", default=REVISION)
     ap.add_argument("--adapter", default=None, help="adaptador LoRA (repo de HF o carpeta); sin él, el modelo base")
     ap.add_argument("--weights", default=None, help="checkpoint completo ya fusionado (p. ej. LoRA de expertos)")
+    ap.add_argument("--expert_adapter", default=None, help="adaptador de expertos (repo de HF o carpeta): se aplica en memoria al modelo base")
+    ap.add_argument("--expert_adapter_revision", default=None)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--output_dir", required=True)
     ap.add_argument("--questions", default=str(AQUI / "preguntas_eval.jsonl"))
@@ -155,14 +160,19 @@ def main():
     if tok.pad_token is None:
         tok.pad_token = "<|endoftext|>"
     # El adaptador guarda el modelo base y su revisión en adapter_config.json; Halo carga ese base y le aplica PEFT.
-    if args.adapter and args.weights:
-        raise SystemExit("--adapter y --weights son excluyentes")
+    if sum(bool(x) for x in (args.adapter, args.weights, args.expert_adapter)) > 1:
+        raise SystemExit("--adapter, --weights y --expert_adapter son excluyentes")
     if args.weights:
         model = load_model(args.weights, "causal_lm", device_map="cuda", dtype=torch.bfloat16)
     elif args.adapter:
         model = load_model(args.adapter, "causal_lm", is_peft=True, device_map="cuda", dtype=torch.bfloat16)
     else:
         model = load_model(args.model, "causal_lm", revision=args.revision, device_map="cuda", dtype=torch.bfloat16)
+    if args.expert_adapter:
+        import sys
+        sys.path.insert(0, str(AQUI))
+        from fusionar_expertos import aplicar
+        aplicar(model, args.expert_adapter, args.expert_adapter_revision, args.revision)
     model.eval()
 
     # Aun con "Thinking effort level: 0", Inkling-2-Mini abre un bloque <|content_thinking|> (en inglés) que se
@@ -197,10 +207,11 @@ def main():
         "accuracy": round(sum(r["correcta"] for r in filas) / len(filas), 4),
         "n": len(filas), "por_tipo": por("tipo"), "por_tema": por("tema"),
         "con_linea_final": round(sum(r["linea_final"] for r in filas) / len(filas), 4),
-        "model": args.model, "revision": args.revision, "adapter": args.adapter, "weights": args.weights, "seed": args.seed,
+        "model": args.model, "revision": args.revision, "adapter": args.adapter, "weights": args.weights, "expert_adapter": args.expert_adapter, "seed": args.seed,
         "sampling": {"temperature": args.temperature, "top_p": args.top_p, "max_new_tokens": args.max_new_tokens,
                      "reasoning_effort": "none"},
         "segundos": round(time.time() - t0),
+        "gpu_pico_gib": round(torch.cuda.max_memory_allocated() / 2**30, 1),
     }
     (out / "resultado.json").write_text(json.dumps(resultado, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(resultado, ensure_ascii=False))
