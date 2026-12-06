@@ -19,27 +19,28 @@ LoRA SFT of Inkling-2-Mini with Halo so it explains Colombian tax rules (IVA, re
 
 ## Result
 
-Accuracy on 150 Colombian tax questions (fraction correct): **0.3267 → 0.4311**, mean of 3 eval seeds, one H200,
+Accuracy on 150 Colombian tax questions (fraction correct): **0.3267 → 0.4244**, mean of 3 eval seeds, one H200,
 thinkingmachines/Inkling-2-Mini at revision fcd43a42, training seed 42, sampled decoding (temperature 0.7, top_p 0.95,
-1,024 new tokens), answers without a thinking block.
+1,024 new tokens), answers without a thinking block. The final model is scored as the eval command runs it (adapter folded in memory).
 
-- Final model, seeds 0 / 1 / 2: 0.3333 → 0.4067, 0.3133 → 0.4267, 0.3333 → 0.46
+- Final model, seeds 0 / 1 / 2: 0.3333 → 0.4067, 0.3133 → 0.44, 0.3333 → 0.4267
+- Same adapter through the checkpoint merged at save time: 0.3267 → 0.4311
 - Run 0, attention LoRA r16, 3 epochs: 0.3267 → 0.3378
 - Run 1, attention LoRA r64, 4 epochs, final-answer line in the data: 0.3267 → 0.3156 (worse)
-- Final model by topic: IVA 0.3472 → 0.3681, retención 0.246 → 0.3492, renta PN 0.4031 → 0.5271, UVT 0.2745 → 0.5686
-- Final model by type: figure 0.1144 → 0.2587, calculation 0.2593 → 0.3457, multiple choice 0.8333 → 0.825 (worse), article 0.0625 → 0.3125
+- Final model by topic: IVA 0.3472 → 0.375, retención 0.246 → 0.3254, renta PN 0.4031 → 0.5116, UVT 0.2745 → 0.5882
+- Final model by type: figure 0.1144 → 0.2537, calculation 0.2593 → 0.3333, multiple choice 0.8333 → 0.825 (worse), article 0.0625 → 0.2917
 - Answers with the final answer line: 0.9556 → 1.0
 
 ## How to reproduce
 
 ```bash
-python colombia_tax/eval/evaluar.py --expert_adapter JKU7/Inkling-2-Mini-colombia-tax-expert-lora --seed 0 --output_dir /tmp/ct_eval/expertos-seed0
+python colombia_tax/eval/evaluar.py --with_base --expert_adapter JKU7/Inkling-2-Mini-colombia-tax-expert-lora --expert_adapter_revision 43a121d9ddd8e4f427f787a820b61a22fe56cab4 --output_dir /tmp/ct_eval
 ```
 
-Without `--expert_adapter` the same command scores the base model. Training:
+It scores the base model and ours with eval seeds 0, 1, 2 and writes `resumen.json` with baseline and value (`SEED`/`SEEDS` in the environment or `--seeds` pick other seeds; without `--expert_adapter` it scores the base only). Training:
 `halo launch sft colombia_tax/modal/inkling2-mini-colombia-expertos.yaml -n 1 --report_to=none --output_dir=/tmp/ct_run/expertos`.
 
-One H200 (peak 56.9 GiB of GPU memory). About 14 minutes per seed from a cold start: 12.4 minutes to load the base, apply the adapter and answer the 150 questions, plus the 19 GB base download.
+One H200 (peak 56.9 GiB of GPU memory). About 14 minutes for one seed of our model from a cold start (`run.command`): 12.4 minutes to load the base, apply the adapter and answer the 150 questions, plus the 19 GB base download.
 
 ## What it builds on
 
@@ -47,7 +48,7 @@ Nothing beyond Halo and the base model. Third-party materials: the Estatuto Trib
 
 ## Limits
 
-The final run changes two things against the attention-only runs (expert LoRA added, attention LoRA on `o_proj` only), so the gain is not the experts' alone. Multiple choice did not improve. PEFT cannot load the expert adapter; the eval command adds its deltas to the base in memory with Halo's fold arithmetic. Answers are measured without a thinking block. Only the topics above; not professional tax advice. No general regression benchmark was run.
+The final run changes two things against the attention-only runs (expert LoRA added, attention LoRA on `o_proj` only), so the gain is not the experts' alone. Multiple choice did not improve. PEFT cannot load the expert adapter; the eval command adds its deltas to the base in memory with Halo's fold arithmetic; this is not bit-identical to the checkpoint merged at save time (0.4244 against 0.4311). Answers are measured without a thinking block. Only the topics above; not professional tax advice. No general regression benchmark was run.
 
 ## Acknowledgment
 

@@ -79,7 +79,7 @@ def entrenar_remoto(corrida: str, max_steps: int = 0, sufijo: str = "") -> int:
 
 
 @app.function(image=image, gpu="H200", volumes={VOLUMEN: volume}, secrets=[hf_secret], timeout=60 * 60)
-def evaluar_remoto(tag: str, adapter: str, weights: str, seed: int, limit: int) -> dict:
+def evaluar_remoto(tag: str, adapter: str, weights: str, seed: int, limit: int, expert_adapter: str = "") -> dict:
     import json
     import subprocess
 
@@ -89,6 +89,8 @@ def evaluar_remoto(tag: str, adapter: str, weights: str, seed: int, limit: int) 
         cmd += ["--adapter", adapter]
     if weights:
         cmd += ["--weights", weights]
+    if expert_adapter:
+        cmd += ["--expert_adapter", expert_adapter]
     if limit:
         cmd += ["--limit", str(limit)]
     print("$", " ".join(cmd), flush=True)
@@ -139,6 +141,33 @@ def fusion(adapter: str = f"{VOLUMEN}/checkpoints/inkling2-mini-colombia-experto
     import json
 
     print(json.dumps(probar_fusion.remote(adapter, referencia, seed, limit), ensure_ascii=False, indent=1))
+
+
+@app.function(image=image, gpu="H200", volumes={VOLUMEN: volume}, secrets=[hf_secret], timeout=120 * 60)
+def comando_remoto(comando: str, publico: bool) -> str:
+    """Corre un comando de evaluación tal cual, desde /workspace, con la caché de HF vacía en /tmp. Sin token si
+    publico=True (como los jueces); con el token solo mientras los repos de HF sigan privados."""
+    import os
+    import shlex
+    import subprocess
+    import time
+
+    env = dict(os.environ, HF_HOME="/tmp/hf", HF_DATASETS_CACHE="/tmp/hf/datasets", TMPDIR="/tmp")
+    if publico:
+        env.pop("HF_TOKEN", None)
+    print("$", comando, flush=True)
+    t0 = time.time()
+    subprocess.run(shlex.split(comando), check=True, cwd="/workspace", env=env)
+    print(f"comando terminado en {time.time() - t0:.0f} s", flush=True)
+    salida = next((a for a in shlex.split(comando)[shlex.split(comando).index("--output_dir") + 1:][:1]), None)
+    if salida and Path(salida, "resumen.json").exists():
+        return Path(salida, "resumen.json").read_text(encoding="utf-8")
+    return ""
+
+
+@app.local_entrypoint()
+def comando(cmd: str, publico: bool = False) -> None:
+    print(comando_remoto.remote(cmd, publico))
 
 
 REPO_ADAPTADOR = "JKU7/Inkling-2-Mini-colombia-tax-expert-lora"
@@ -195,9 +224,10 @@ def entrenar(corrida: str = "lora", max_steps: int = 0, sufijo: str = "") -> Non
 
 
 @app.local_entrypoint()
-def evaluar(tag: str, seeds: str = "0,1,2", adapter: str = "", weights: str = "", limit: int = 0) -> None:
+def evaluar(tag: str, seeds: str = "0,1,2", adapter: str = "", weights: str = "", limit: int = 0,
+            expert_adapter: str = "") -> None:
     import json
 
-    args = [(tag, adapter, weights, int(s), limit) for s in seeds.split(",")]
+    args = [(tag, adapter, weights, int(s), limit, expert_adapter) for s in seeds.split(",")]
     for r in evaluar_remoto.starmap(args):
         print(json.dumps(r, ensure_ascii=False))

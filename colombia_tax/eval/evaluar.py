@@ -1,6 +1,10 @@
 """Evalúa un modelo en las 150 preguntas de impuestos de Colombia. Califica solo, sin APIs ni claves.
 
-Uso (un solo comando; el mismo para el modelo base y para el nuestro):
+Uso. El comando de los jueces puntúa el modelo base y el nuestro, 3 semillas cada uno, y escribe resumen.json
+(baseline, value y cada semilla); cada modelo se carga una sola vez:
+  python colombia_tax/eval/evaluar.py --with_base --expert_adapter JKU7/Inkling-2-Mini-colombia-tax-expert-lora --output_dir /tmp/ct_eval
+Semillas: SEED=1 (una) o SEEDS=0,1,2 en el entorno, o --seeds; sin --with_base, solo el modelo nuestro; sin adaptador,
+solo el base. Con --seed N se corre una sola semilla con la salida directa en --output_dir:
   python colombia_tax/eval/evaluar.py --seed 0 --output_dir /tmp/ct_eval/base
   python colombia_tax/eval/evaluar.py --adapter <repo HF o carpeta del adaptador> --seed 0 --output_dir /tmp/ct_eval/lora
   python colombia_tax/eval/evaluar.py --expert_adapter <repo HF o carpeta> --seed 0 --output_dir /tmp/ct_eval/expertos
@@ -30,7 +34,9 @@ por tipo y por tema).
 """
 import argparse
 import json
+import os
 import re
+import sys
 import time
 import unicodedata
 from collections import defaultdict
@@ -129,64 +135,52 @@ def texto_respuesta(crudo):
 
 
 # ----------------------------------------------------------------------------------------- generación
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default=MODELO)
-    ap.add_argument("--revision", default=REVISION)
-    ap.add_argument("--adapter", default=None, help="adaptador LoRA (repo de HF o carpeta); sin él, el modelo base")
-    ap.add_argument("--weights", default=None, help="checkpoint completo ya fusionado (p. ej. LoRA de expertos)")
-    ap.add_argument("--expert_adapter", default=None, help="adaptador de expertos (repo de HF o carpeta): se aplica en memoria al modelo base")
-    ap.add_argument("--expert_adapter_revision", default=None)
-    ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--output_dir", required=True)
-    ap.add_argument("--questions", default=str(AQUI / "preguntas_eval.jsonl"))
-    ap.add_argument("--limit", type=int, default=None)
-    ap.add_argument("--batch_size", type=int, default=16)
-    ap.add_argument("--max_new_tokens", type=int, default=1024)
-    ap.add_argument("--temperature", type=float, default=0.7)
-    ap.add_argument("--top_p", type=float, default=0.95)
-    args = ap.parse_args()
+def semillas(args):
+    """--seed N (una, salida directa en --output_dir) o, sin --seed, la lista de SEED / SEEDS / --seeds (por defecto
+    0,1,2), con una carpeta por modelo y semilla dentro de --output_dir."""
+    if args.seed is not None:
+        return [args.seed], True
+    texto = os.environ.get("SEED") or os.environ.get("SEEDS") or args.seeds
+    return [int(x) for x in str(texto).replace(" ", "").split(",") if x != ""], False
 
+
+def cargar(args, cual):
     import torch
     from halo.checkpoint.tools.bf16_conversion import load_model  # carga oficial de Halo: repara buffers, aplica PEFT
-    from transformers import AutoTokenizer
 
-    preguntas = [json.loads(l) for l in open(args.questions, encoding="utf-8") if l.strip()][: args.limit]
-    out = Path(args.output_dir)
-    out.mkdir(parents=True, exist_ok=True)
-
-    tok = AutoTokenizer.from_pretrained(args.model, revision=args.revision)
-    tok.padding_side = "left"
-    if tok.pad_token is None:
-        tok.pad_token = "<|endoftext|>"
     # El adaptador guarda el modelo base y su revisión en adapter_config.json; Halo carga ese base y le aplica PEFT.
-    if sum(bool(x) for x in (args.adapter, args.weights, args.expert_adapter)) > 1:
-        raise SystemExit("--adapter, --weights y --expert_adapter son excluyentes")
-    if args.weights:
+    if cual == "base":
+        model = load_model(args.model, "causal_lm", revision=args.revision, device_map="cuda", dtype=torch.bfloat16)
+    elif args.weights:
         model = load_model(args.weights, "causal_lm", device_map="cuda", dtype=torch.bfloat16)
     elif args.adapter:
         model = load_model(args.adapter, "causal_lm", is_peft=True, device_map="cuda", dtype=torch.bfloat16)
     else:
         model = load_model(args.model, "causal_lm", revision=args.revision, device_map="cuda", dtype=torch.bfloat16)
-    if args.expert_adapter:
-        import sys
-        sys.path.insert(0, str(AQUI))
-        from fusionar_expertos import aplicar
-        aplicar(model, args.expert_adapter, args.expert_adapter_revision, args.revision)
-    model.eval()
+        if args.expert_adapter:
+            sys.path.insert(0, str(AQUI))
+            from fusionar_expertos import aplicar
+            aplicar(model, args.expert_adapter, args.expert_adapter_revision, args.revision)
+    return model.eval()
 
+
+def generar(args, model, tok, preguntas, seed, out, cual):
+    import torch
+
+    out.mkdir(parents=True, exist_ok=True)
+    torch.cuda.reset_peak_memory_stats()
     # Aun con "Thinking effort level: 0", Inkling-2-Mini abre un bloque <|content_thinking|> (en inglés) que se
     # come los tokens antes de responder. La respuesta se abre como en el entrenamiento, donde cada turno del
     # asistente empieza con <|message_model|><|content_text|>, y así se hace para los dos modelos.
     textos = [tok.apply_chat_template([{"role": "user", "content": prompt_de(q)}], tokenize=False,
                                       reasoning_effort="none") + INICIO_RESPUESTA for q in preguntas]
-    print("prompt de ejemplo:", repr(textos[0][-400:]), flush=True)
+    print(f"[{cual} semilla {seed}] prompt de ejemplo:", repr(textos[0][-400:]), flush=True)
     t0 = time.time()
     filas = []
     for i in range(0, len(preguntas), args.batch_size):
         lote = preguntas[i:i + args.batch_size]
         enc = tok(textos[i:i + args.batch_size], return_tensors="pt", padding=True, add_special_tokens=False).to("cuda")
-        torch.manual_seed(args.seed * 100003 + i)  # reproducible por semilla y por lote
+        torch.manual_seed(seed * 100003 + i)  # reproducible por semilla y por lote
         with torch.no_grad():
             gen = model.generate(**enc, max_new_tokens=args.max_new_tokens, do_sample=True,
                                  temperature=args.temperature, top_p=args.top_p, pad_token_id=tok.pad_token_id)
@@ -196,25 +190,90 @@ def main():
             filas.append({"id": q["id"], "tema": q["tema"], "tipo": q["tipo"], "correcta": calificar(q, resp),
                           "linea_final": tiene_linea_final(resp),
                           "esperada": q["respuesta"], "respuesta": resp, "crudo": crudo})
-        print(f"{len(filas)}/{len(preguntas)} preguntas, {time.time() - t0:.0f} s", flush=True)
+        print(f"[{cual} semilla {seed}] {len(filas)}/{len(preguntas)} preguntas, {time.time() - t0:.0f} s", flush=True)
 
     with open(out / "respuestas.jsonl", "w", encoding="utf-8", newline="\n") as f:
         for r in filas:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     por = lambda clave: {k: round(sum(v) / len(v), 4) for k, v in agrupar(filas, clave).items()}  # noqa: E731
+    base = cual == "base"
     resultado = {
         "metric": "exactitud en 150 preguntas de impuestos de Colombia",
         "accuracy": round(sum(r["correcta"] for r in filas) / len(filas), 4),
         "n": len(filas), "por_tipo": por("tipo"), "por_tema": por("tema"),
         "con_linea_final": round(sum(r["linea_final"] for r in filas) / len(filas), 4),
-        "model": args.model, "revision": args.revision, "adapter": args.adapter, "weights": args.weights, "expert_adapter": args.expert_adapter, "seed": args.seed,
+        "model": args.model, "revision": args.revision,
+        "adapter": None if base else args.adapter, "weights": None if base else args.weights,
+        "expert_adapter": None if base else args.expert_adapter,
+        "expert_adapter_revision": None if base else args.expert_adapter_revision, "seed": seed,
         "sampling": {"temperature": args.temperature, "top_p": args.top_p, "max_new_tokens": args.max_new_tokens,
                      "reasoning_effort": "none"},
         "segundos": round(time.time() - t0),
         "gpu_pico_gib": round(torch.cuda.max_memory_allocated() / 2**30, 1),
     }
     (out / "resultado.json").write_text(json.dumps(resultado, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(json.dumps(resultado, ensure_ascii=False))
+    print(json.dumps(resultado, ensure_ascii=False), flush=True)
+    return resultado
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default=MODELO)
+    ap.add_argument("--revision", default=REVISION)
+    ap.add_argument("--adapter", default=None, help="adaptador LoRA (repo de HF o carpeta); sin él, el modelo base")
+    ap.add_argument("--weights", default=None, help="checkpoint completo ya fusionado (p. ej. LoRA de expertos)")
+    ap.add_argument("--expert_adapter", default=None, help="adaptador de expertos (repo de HF o carpeta): se aplica en memoria al modelo base")
+    ap.add_argument("--expert_adapter_revision", default=None)
+    ap.add_argument("--with_base", action="store_true",
+                    help="puntúa también el modelo base, con las mismas semillas, y escribe resumen.json (baseline/value)")
+    ap.add_argument("--seed", type=int, default=None, help="una sola semilla, con la salida directa en --output_dir")
+    ap.add_argument("--seeds", default="0,1,2", help="semillas sin --seed; las variables SEED o SEEDS mandan sobre esta")
+    ap.add_argument("--output_dir", required=True)
+    ap.add_argument("--questions", default=str(AQUI / "preguntas_eval.jsonl"))
+    ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--batch_size", type=int, default=16)
+    ap.add_argument("--max_new_tokens", type=int, default=1024)
+    ap.add_argument("--temperature", type=float, default=0.7)
+    ap.add_argument("--top_p", type=float, default=0.95)
+    args = ap.parse_args()
+    if sum(bool(x) for x in (args.adapter, args.weights, args.expert_adapter)) > 1:
+        raise SystemExit("--adapter, --weights y --expert_adapter son excluyentes")
+    lista, directa = semillas(args)
+    if directa and args.with_base:
+        raise SystemExit("--with_base usa varias carpetas: quite --seed (use --seeds o SEED/SEEDS)")
+
+    import torch
+    from transformers import AutoTokenizer
+
+    t_total = time.time()
+    preguntas = [json.loads(l) for l in open(args.questions, encoding="utf-8") if l.strip()][: args.limit]
+    out = Path(args.output_dir)
+    tok = AutoTokenizer.from_pretrained(args.model, revision=args.revision)
+    tok.padding_side = "left"
+    if tok.pad_token is None:
+        tok.pad_token = "<|endoftext|>"
+    entrenado = bool(args.adapter or args.weights or args.expert_adapter)
+    modelos = (["base"] if args.with_base or not entrenado else []) + (["modelo"] if entrenado else [])
+    resultados = {}
+    for cual in modelos:
+        model = cargar(args, cual)
+        for seed in lista:
+            destino = out if directa else out / f"{cual}-seed{seed}"
+            resultados.setdefault(cual, []).append(generar(args, model, tok, preguntas, seed, destino, cual))
+        del model
+        torch.cuda.empty_cache()
+    if directa:
+        return
+    media = lambda cual: round(sum(r["accuracy"] for r in resultados[cual]) / len(resultados[cual]), 4)  # noqa: E731
+    resumen = {"metric": "accuracy on 150 Colombian tax questions", "seeds": lista,
+               "por_semilla": {c: [r["accuracy"] for r in rs] for c, rs in resultados.items()},
+               "minutos": round((time.time() - t_total) / 60, 1)}
+    if "base" in resultados:
+        resumen["baseline"] = media("base")
+    if "modelo" in resultados:
+        resumen["value"] = media("modelo")
+    (out / "resumen.json").write_text(json.dumps(resumen, ensure_ascii=False, indent=1), encoding="utf-8")
+    print("RESUMEN", json.dumps(resumen, ensure_ascii=False), flush=True)
 
 
 def agrupar(filas, clave):

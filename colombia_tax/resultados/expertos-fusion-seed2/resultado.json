@@ -1,0 +1,32 @@
+{
+ "metric": "exactitud en 150 preguntas de impuestos de Colombia",
+ "accuracy": 0.4267,
+ "n": 150,
+ "por_tipo": {
+  "cifra": 0.2537,
+  "opcion_multiple": 0.825,
+  "articulo": 0.3125,
+  "calculo": 0.3333
+ },
+ "por_tema": {
+  "iva": 0.3333,
+  "retencion": 0.3571,
+  "renta_pn": 0.5349,
+  "uvt": 0.5882
+ },
+ "con_linea_final": 1.0,
+ "model": "thinkingmachines/Inkling-2-Mini",
+ "revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+ "adapter": null,
+ "weights": null,
+ "expert_adapter": "/mnt/halo/checkpoints/inkling2-mini-colombia-expertos/checkpoint-56/resume_adapter",
+ "seed": 2,
+ "sampling": {
+  "temperature": 0.7,
+  "top_p": 0.95,
+  "max_new_tokens": 1024,
+  "reasoning_effort": "none"
+ },
+ "segundos": 905,
+ "gpu_pico_gib": 56.9
+}

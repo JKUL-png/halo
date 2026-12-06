@@ -45,7 +45,7 @@ from halo.checkpoint.tools.bf16_conversion import load_model
 from colombia_tax.eval.fusionar_expertos import aplicar
 model = load_model("thinkingmachines/Inkling-2-Mini", "causal_lm", revision="fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
                    device_map="cuda", dtype=torch.bfloat16)
-aplicar(model, "JKU7/Inkling-2-Mini-colombia-tax-expert-lora")
+aplicar(model, "JKU7/Inkling-2-Mini-colombia-tax-expert-lora", revision="43a121d9ddd8e4f427f787a820b61a22fe56cab4")
 ```
 
 ## Results
@@ -58,13 +58,14 @@ Scored by code: the figure, option letter or article number in the final answer 
 | Inkling-2-Mini (base) | 0.3267 | 0.3333 / 0.3133 / 0.3333 |
 | attention LoRA r16, 3 epochs | 0.3378 | 0.34 / 0.34 / 0.3333 |
 | attention LoRA r64, 4 epochs | 0.3156 | 0.3133 / 0.3133 / 0.32 |
-| **this adapter (experts + o_proj, r16, 4 epochs)** | **0.4311** | 0.4067 / 0.4267 / 0.46 |
+| **this adapter (experts + o_proj, r16, 4 epochs), folded in memory** | **0.4244** | 0.4067 / 0.44 / 0.4267 |
+| this adapter, checkpoint merged by Halo at save time | 0.4311 | 0.4067 / 0.4267 / 0.46 |
 
 The run changes two things against the attention-only runs (expert LoRA added, attention LoRA on `o_proj` only),
 so the gain is not the experts' alone. Multiple-choice accuracy did not improve (0.8333 to 0.825).
 
 ```bash
-python colombia_tax/eval/evaluar.py --expert_adapter JKU7/Inkling-2-Mini-colombia-tax-expert-lora --seed 0 --output_dir /tmp/ct_eval/expertos-seed0
+python colombia_tax/eval/evaluar.py --with_base --expert_adapter JKU7/Inkling-2-Mini-colombia-tax-expert-lora --expert_adapter_revision 43a121d9ddd8e4f427f787a820b61a22fe56cab4 --output_dir /tmp/ct_eval   # base and adapter, seeds 0 1 2
 halo launch sft colombia_tax/modal/inkling2-mini-colombia-expertos.yaml -n 1 --report_to=none --output_dir=/tmp/ct_run/expertos
 ```
 
