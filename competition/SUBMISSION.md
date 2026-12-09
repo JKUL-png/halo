@@ -12,6 +12,9 @@ update this file in the same commit as the manifest, and state no number here th
 - Best-use tracks: modal
 - Team lead: @JKUL-png
 - Branch of the public fork that holds the final code: work
+- Write-up: https://huggingface.co/spaces/JKU7/colombia-tax-halo-writeup
+- Post on X: https://x.com/JKUL_/status/2130494823178395972
+- Trajectories: https://huggingface.co/datasets/JKU7/colombia-tax-halo-trajectories
 
 ## What changed and why
 
@@ -41,7 +44,7 @@ python colombia_tax/eval/evaluar.py --with_base --expert_adapter JKU7/Inkling-2-
 It scores the base model and ours with eval seeds 0, 1, 2 and writes `resumen.json` with baseline and value (`SEED`/`SEEDS` in the environment or `--seeds` pick other seeds; without `--expert_adapter` it scores the base only). Training:
 `halo launch sft colombia_tax/modal/inkling2-mini-colombia-expertos.yaml -n 1 --report_to=none --output_dir=/tmp/ct_run/expertos`.
 
-One H200 (peak 56.9 GiB of GPU memory). About 14 minutes for one seed of our model from a cold start (`run.command`): 12.4 minutes to load the base, apply the adapter and answer the 150 questions, plus the 19 GB base download.
+One H200 (peak 56.9 GiB of GPU memory). About 16 minutes for one seed of our model from a cold start (`run.command`). A cold rerun of the full eval command on 2026-12-08, with no token and an empty cache, took 67 minutes for base and ours with 3 seeds each and reproduced every per-seed score (0.3333 / 0.3133 / 0.3333 and 0.3867 / 0.42 / 0.4067).
 
 ## What it builds on
 

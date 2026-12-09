@@ -138,7 +138,7 @@ python colombia_tax/scripts/preparar_sft.py colombia_tax/train_all.jsonl colombi
 <section aria-labelledby="plat-title">
   <h2 id="plat-title">Platforms used</h2>
   <ul>
-    <li><strong>Modal</strong> ran every GPU job of the project, each on one H200 container with the public Halo image and a Modal Volume for the model cache and checkpoints. That covered the smoke tests, the base-model eval, three LoRA trainings, the 3-seed evals and the checks of the in-memory fold. Inkling-2-Mini needs one large GPU, and the Halo image runs there unchanged. About 33 USD of competition credits in total (<code>colombia_tax/modal/run_colombia.py</code>).</li>
+    <li><strong>Modal</strong> ran every GPU job of the project, each on one H200 container with the public Halo image and a Modal Volume for the model cache and checkpoints. That covered the smoke tests, the base-model eval, three LoRA trainings, the 3-seed evals and the checks of the in-memory fold. Inkling-2-Mini needs one large GPU, and the Halo image runs there unchanged. About 39 USD of competition credits in total (<code>colombia_tax/modal/run_colombia.py</code>).</li>
     <li><strong>Hugging Face</strong> hosts the adapter, the dataset and this page.</li>
     <li><strong>refuseless</strong> served deepseek-v4.1-flash-fast, which wrote the training answers.</li>
   </ul>

@@ -1,0 +1,18 @@
+---
+license: apache-2.0
+tags:
+- halo-competition
+- agent-trajectories
+---
+
+# Claude Code trajectories: Inkling-2-Mini on Colombian tax rules
+
+Session logs of the coding agent (Claude Code) used for this project's submission to the
+**White Circle Halo Competition** (post-training track, ft-inkling).
+
+- `trajectories.tar.gz`: the Claude Code sessions of this project (main sessions, subagents and tool results).
+- Cleaned with `colombia_tax/scripts/preparar_trayectorias.py`: known secret patterns redacted, then
+  `trufflehog filesystem` run on the cleaned copy until it reports 0 findings. Personal names, e-mail
+  addresses and local paths are replaced with JKUL / jkul@redacted.
+- Code, manifest and write-up: https://github.com/JKUL-png/halo (branch named in `competition/SUBMISSION.md`)
+  and https://huggingface.co/spaces/JKU7/colombia-tax-halo-writeup

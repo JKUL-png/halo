@@ -177,6 +177,13 @@ REPO_DATASET = "JKU7/colombia-tax-sft-es"
 ADAPTADOR_FINAL = f"{VOLUMEN}/checkpoints/inkling2-mini-colombia-expertos/checkpoint-56/resume_adapter"
 
 
+def _hacer_publico(api, repo: str, repo_type: str) -> None:
+    if hasattr(api, "update_repo_settings"):
+        api.update_repo_settings(repo, private=False, repo_type=repo_type)
+    else:
+        api.update_repo_visibility(repo, private=False, repo_type=repo_type)
+
+
 @app.function(image=image, volumes={VOLUMEN: volume}, secrets=[hf_secret], cpu=2, timeout=30 * 60)
 def subir_hf_remoto(publico: bool) -> dict:
     """Sube el dataset (sft/train.jsonl + tarjeta) y el adaptador final sin fusionar (resume_adapter/ + tarjeta).
@@ -208,6 +215,8 @@ def subir_hf_remoto(publico: bool) -> dict:
                               commit_message="Expert LoRA adapter (run 2) for the White Circle Halo Competition")
         out["adaptador"] = {"repo": REPO_ADAPTADOR, "revision": c.oid}
     for k in ("dataset", "adaptador"):
+        if publico:  # create_repo(exist_ok=True) no cambia la visibilidad de un repo que ya existe
+            _hacer_publico(api, out[k]["repo"], "dataset" if k == "dataset" else "model")
         out[k]["privado"] = api.repo_info(out[k]["repo"], repo_type="dataset" if k == "dataset" else "model").private
     return out
 
@@ -239,6 +248,8 @@ def subir_space_remoto(publico: bool) -> dict:
         shutil.copyfile("/workspace/colombia_tax/hf/tarjeta_space.txt", Path(tmp, "README.md"))
         c = api.upload_folder(repo_id=REPO_SPACE, repo_type="space", folder_path=tmp,
                               commit_message="Write-up for the White Circle Halo Competition")
+    if publico:
+        _hacer_publico(api, REPO_SPACE, "space")
     return {"repo": REPO_SPACE, "revision": c.oid, "privado": api.repo_info(REPO_SPACE, repo_type="space").private}
 
 
@@ -248,6 +259,36 @@ def subir_space(confirmo: bool = False, publico: bool = False) -> None:
     if not confirmo:
         raise SystemExit("no se sube nada sin --confirmo (y el OK del usuario)")
     print(subir_space_remoto.remote(publico))
+
+
+REPO_TRAYECTORIAS = "JKU7/colombia-tax-halo-trajectories"
+
+
+@app.function(image=image, secrets=[hf_secret], cpu=1, timeout=15 * 60)
+def subir_trayectorias_remoto(tar_gz: bytes, tarjeta: str) -> dict:
+    """Sube trajectories.tar.gz (ya limpio con preparar_trayectorias.py) a un dataset público de HF."""
+    import tempfile
+
+    from huggingface_hub import HfApi
+
+    api = HfApi()
+    api.create_repo(REPO_TRAYECTORIAS, repo_type="dataset", private=False, exist_ok=True)
+    _hacer_publico(api, REPO_TRAYECTORIAS, "dataset")
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "trajectories.tar.gz").write_bytes(tar_gz)
+        Path(tmp, "README.md").write_text(tarjeta, encoding="utf-8")
+        c = api.upload_folder(repo_id=REPO_TRAYECTORIAS, repo_type="dataset", folder_path=tmp,
+                              commit_message="Claude Code trajectories for the White Circle Halo Competition")
+    return {"repo": REPO_TRAYECTORIAS, "revision": c.oid,
+            "privado": api.repo_info(REPO_TRAYECTORIAS, repo_type="dataset").private}
+
+
+@app.local_entrypoint()
+def subir_trayectorias(archivo: str, tarjeta: str, confirmo: bool = False) -> None:
+    """Solo con el OK del usuario: --archivo trajectories.tar.gz --tarjeta tarjeta.md --confirmo."""
+    if not confirmo:
+        raise SystemExit("no se sube nada sin --confirmo (y el OK del usuario)")
+    print(subir_trayectorias_remoto.remote(Path(archivo).read_bytes(), Path(tarjeta).read_text(encoding="utf-8")))
 
 
 @app.local_entrypoint()
